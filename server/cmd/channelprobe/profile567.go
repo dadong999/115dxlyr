@@ -145,6 +145,20 @@ func (a *localActivities) install567(src *pvf.Archive, g *catalog.Gameplay, t *c
 	}
 	slices.Sort(a.ids)
 	a.filterSeason567()
+	// Ordinary battle pass (2762 system selector + 2763 pass track). Locally
+	// it stays open so the pass window/progress/claims remain usable.
+	passStart := uint32(time.Date(2026, 7, 27, 6, 0, 0, 0, cnTime567).Unix())
+	passEnd := uint32(time.Date(2027, 12, 31, 23, 59, 59, 0, cnTime567).Unix())
+	for _, pe := range []struct {
+		id    uint16
+		title string
+	}{{2762, "战令"}, {2763, "漫沙神祇通行券"}} {
+		if !slices.Contains(a.ids, pe.id) {
+			a.ids = append(a.ids, pe.id)
+		}
+		a.calendar[pe.id] = gamewire.CalendarEntry565{Title: pe.title, Category: 3, Start: passStart, End: passEnd}
+	}
+	slices.Sort(a.ids)
 	if _, err := gamewire.CalendarEvents565(a.ids, a.calendar); err != nil {
 		return err
 	}

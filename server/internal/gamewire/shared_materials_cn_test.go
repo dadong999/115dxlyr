@@ -33,3 +33,24 @@ func TestSharedMaterialListCN(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountInventoryListCN(t *testing.T) {
+	items := []characters.AccountInventoryItemCN{
+		{Slot: 0, Template: 10415190, Quantity: 10249},
+		{Slot: 1, Template: 10415191, Quantity: 79999},
+	}
+	data := AccountInventoryListCN(items)
+	if len(data) != 3+2*212 || !bytes.Equal(data[:3], []byte{44, 2, 0}) {
+		t.Fatalf("header %d %x", len(data), data[:3])
+	}
+	le := binary.LittleEndian
+	for i, it := range items {
+		r := data[3+i*212 : 3+(i+1)*212]
+		if le.Uint16(r) != it.Slot || le.Uint32(r[2:]) != it.Template || le.Uint32(r[6:]) != it.Quantity || !bytes.Equal(r[10:], make([]byte, 202)) {
+			t.Fatalf("row %d: %x", i, r[:12])
+		}
+	}
+	if empty := AccountInventoryListCN(nil); len(empty) != 3 || !bytes.Equal(empty, []byte{44, 0, 0}) {
+		t.Fatalf("empty %x", empty)
+	}
+}

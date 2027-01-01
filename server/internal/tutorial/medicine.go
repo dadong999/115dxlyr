@@ -56,14 +56,34 @@ func (s *Session) UseStackable(p []byte) ([]Packet, error) {
 	def, ok := s.Gameplay.Items[id]
 	// The Road return coupon is typed as waste, but its town action
 	// exchanges a pass. Never spend it as a potion inside a dungeon.
-	if !ok || !def.Stackable || def.Kind != "[waste]" || id == catalog.RoadReturnCoupon {
+	// Unlimited stat potions ([unlimited waste]) are never debited: the
+	// client applies their PVF effect and the server only acknowledges.
+	if !ok || !def.Stackable || id == catalog.RoadReturnCoupon || def.Kind != "[waste]" && def.Kind != "[unlimited waste]" {
 		return nil, fmt.Errorf("unresolved consumable")
+	}
+	ack := append([]byte{1}, p[:11]...)
+	if def.Kind == "[unlimited waste]" {
+		items, listErr := s.Store.Items(context.Background(), s.Role)
+		if listErr != nil {
+			return nil, listErr
+		}
+		var row gamewire.ItemRecord
+		found := false
+		for _, it := range items {
+			if it.Space == 0 && it.Slot == slot && it.Template == id && it.Quantity > 0 {
+				row, found = gamewire.StoredItemRecord(it), true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("unlimited consumable missing")
+		}
+		return []Packet{{"consumable_used", 1, 44, ack}, {"consumable_quantity", 0, 14, gamewire.ItemList(0, []gamewire.ItemRecord{row}, false)}}, nil
 	}
 	item, e := s.Store.ConsumeStackable(context.Background(), s.Role, slot, id)
 	if e != nil {
 		return nil, e
 	}
-	ack := append([]byte{1}, p[:11]...)
 	row := gamewire.StoredItemRecord(item)
 	if item.Quantity == 0 {
 		row = gamewire.EmptyItemRecord(item.Slot)

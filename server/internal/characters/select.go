@@ -165,7 +165,7 @@ func selectSuccess565(r Role, completed bool) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	capacity := 241 + len(tutorialFlags)
+	capacity := 241 + len(tutorialFlags) + 9*len(r.Privileges)
 	b := make([]byte, 0, capacity)
 	u32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }
 	u16 := func(v uint16) { b = binary.LittleEndian.AppendUint16(b, v) }
@@ -176,8 +176,15 @@ func selectSuccess565(r Role, completed bool) ([]byte, error) {
 	u16(r.FatigueUsed)          // @11
 	u16(r.Fatigue)              // @13
 	u16(0)                      // @15
-	b = append(b, 0)            // @17 premiumCount = 0
-	u32(0)                      // @18 cash/cera
+	b = append(b, byte(len(r.Privileges))) // @17 premiumCount (9-byte rows: type + i64 remaining)
+	for _, p := range r.Privileges {
+		if p.Remaining < 0 {
+			p.Remaining = 0
+		}
+		b = append(b, p.Type)
+		b = binary.LittleEndian.AppendUint64(b, uint64(p.Remaining))
+	}
+	u32(0) // @18 cash/cera (shifted by premium rows)
 	for i := 0; i < 30; i++ {   // @22..201 thirty (u16,u32) quest slots
 		u16(0xffff)
 		u32(0)

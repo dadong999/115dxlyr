@@ -20,7 +20,7 @@ func TestMenuReturnAndExitShapes(t *testing.T) {
 	if e := ValidateMenu(3, p); e == nil {
 		t.Fatal("accepted invalid exit flags")
 	}
-	if !bytes.Equal(MenuAck(), []byte{1, 0, 0, 0, 0}) {
+	if !bytes.Equal(MenuAck(), []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) {
 		t.Fatal("native mandatory u32 missing")
 	}
 }

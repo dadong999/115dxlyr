@@ -60,10 +60,18 @@ func (s *Session) Settlement(id uint16, b []byte) ([]Packet, error) {
 		if !s.StartedAt.IsZero() {
 			duration = uint32(time.Since(s.StartedAt).Milliseconds())
 		}
-		gain, e := s.Gameplay.ClearExperience(s.Dungeon)
+		// 冒险团等级福利的通关经验加成作为独立分量叠加(对照 C#
+		// Cn115DungeonSettlement.Calculate:Base 与 Bonus 分开参与后续加成)。
+		// 解析器由包级注入,未注入时为 0。
+		explorerPercent, percentErr := sessionExplorerClearPercent(s.Store, s.Role)
+		if percentErr != nil {
+			return nil, percentErr
+		}
+		baseGain, bonusGain, e := s.Gameplay.ClearExperienceParts(s.Dungeon, explorerPercent)
 		if e != nil {
 			return nil, e
 		}
+		gain := baseGain + bonusGain
 		gain = uint32(min(s.Store.CombatXP(context.Background(), s.Role, uint64(gain)), uint64(^uint32(0))))
 		key := fmt.Sprintf("tutorial-clear:%s:%d:%d", s.Gameplay.Source.Checksum, s.Role, s.Dungeon.ID)
 		if s.Normal {

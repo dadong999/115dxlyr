@@ -20,7 +20,8 @@ func TestObservedArcherRequestsAuthorizeOnlyItsSourceDungeon(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(packets) != 3 || packets[1].ID != 28 || len(packets[1].Body) != 49 || packets[2].ID != 29 || len(packets[2].Body) != 63 {
+	// 16(选图应答) → 28(副本信息) → 29(起始房间) → 3(场景用户状态,16B)。
+	if len(packets) != 4 || packets[1].ID != 28 || len(packets[1].Body) != 49 || packets[2].ID != 29 || len(packets[2].Body) != 63 || packets[3].ID != 3 || len(packets[3].Body) != 16 {
 		t.Fatal("CN initial map plan mismatch")
 	}
 	if _, e = s.Handle(16, selectBody); e == nil {

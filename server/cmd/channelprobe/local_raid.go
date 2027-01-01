@@ -160,6 +160,13 @@ func (r localRaidChannels) hasRoute(route localRaidRoute, qc *catalog.QuestCatal
 	return true
 }
 
+// specialLocalChannelTypes 是 C# 特殊频道表里除攻坚/军团/征讨之外,需要在
+// 本地目录中给出入口记录的频道类型:交易-拍卖行(3)、五陵(56)、云上长安(69)、
+// 梦境之塔(100)、赤红铁矿(106)、竞拍厅(110)、世界领主感染地(113)、
+// 悖论迷宫(118)、余烬之抵抗(130)。它们不进入 raids.types(攻坚/军团恢复逻辑
+// 不适用),但必须拥有独立端口与目录记录,客户端才能在频道选择里连上。
+var specialLocalChannelTypes = []uint32{3, 56, 69, 100, 106, 110, 113, 118, 130}
+
 func withLocalRaids(base channel.Config, table *world.ChannelTownTable, wc *catalog.WorldCatalog, qc *catalog.QuestCatalog, courses ...conquestDirectory) (channel.Config, localRaidChannels, error) {
 	if table == nil || wc == nil || qc == nil || len(wc.Source.Checksum) != 64 || wc.Source.Checksum != qc.Source.Checksum {
 		return base, localRaidChannels{}, fmt.Errorf("raid channels require matching town and quest catalogs")
@@ -178,7 +185,24 @@ func withLocalRaids(base channel.Config, table *world.ChannelTownTable, wc *cata
 	if len(r.types) == 0 {
 		return base, localRaidChannels{}, fmt.Errorf("no supported raid lobby in the active script and catalogs")
 	}
-	config, err := base.WithLocalChannelTypes(r.types...)
+	directoryTypes := append([]uint32(nil), r.types...)
+	for _, typ := range specialLocalChannelTypes {
+		if rows[typ] == 0 || slices.Contains(directoryTypes, typ) {
+			continue
+		}
+		if room, mapped := table.Rooms[typ]; mapped {
+			if _, admitted := table.Admissions[typ]; !admitted {
+				continue
+			}
+			if _, ok := wc.Areas[catalog.AreaKey(room.Town, room.Area)]; !ok {
+				continue
+			}
+		}
+		// No room mapping (trade / xian_village) is valid: C# leaves the
+		// character in the saved town and enters the channel normally.
+		directoryTypes = append(directoryTypes, typ)
+	}
+	config, err := base.WithLocalChannelTypes(directoryTypes...)
 	if err != nil {
 		return base, localRaidChannels{}, err
 	}

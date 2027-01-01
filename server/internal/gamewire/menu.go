@@ -3,7 +3,10 @@ package gamewire
 import "fmt"
 
 // Current CN handlers1456a3140/14569e080 read one u32 after success.
-func MenuAck() []byte { return []byte{1, 0, 0, 0, 0} }
+// MenuAck is the CMD7 return-to-selection acknowledgement. CN115 expects the
+// full 16-byte block (ReturnSelectionReplyHex = 01 + 15 zero bytes); the old
+// 5-byte body left the client stuck on the return-to-roster transition.
+func MenuAck() []byte { return []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0} }
 func ValidateMenu(id uint16, p []byte) error {
 	if id == 7 {
 		if len(p) != 0 {

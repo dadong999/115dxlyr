@@ -157,3 +157,12 @@ func (s *Store) SelectFont567(ctx context.Context, role int64, category, skin ui
 	}
 	return tx.Commit()
 }
+
+// StackableTemplateAt resolves the stackable template in a carried slot.
+func (s *Store) StackableTemplateAt(ctx context.Context, role int64, slot uint16) (uint32, error) {
+	var template uint32
+	if err := s.db.QueryRowContext(ctx, `SELECT template FROM stackable_items WHERE character_id=? AND slot=? AND quantity>0`, role, slot).Scan(&template); err != nil {
+		return 0, fmt.Errorf("missing damage font item")
+	}
+	return template, nil
+}

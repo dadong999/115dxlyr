@@ -39,6 +39,10 @@ type Role struct {
 	TutorialFlags []byte
 	// Fame is computed from this roster snapshot's equipment, never saved.
 	Fame uint32 `json:"-"`
+	// Transient login projections, never persisted.
+	Privileges   []ActiveShopContract `json:"-"`
+	BlackDiamond bool                 `json:"-"`
+	PcRoom       bool                 `json:"-"`
 }
 type Policy struct {
 	DailyFatigueReset   *FatigueResetPolicy `json:"daily_fatigue_reset,omitempty"`

@@ -69,7 +69,7 @@ func selectRoadDungeon(road *catalog.PrimevalRoad, store *characters.Store, role
 			material = false
 		}
 	}
-	fame, _ := wornFame567(items, town.Role.Level)
+	fame, _ := roleFame567(store, role, items, town.Role.Level)
 	origin, err := road.Loot.Origin(nil)
 	if err != nil {
 		return zero, false, err

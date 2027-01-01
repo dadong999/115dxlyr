@@ -123,7 +123,7 @@ func moveCreatureCN(store *characters.Store, r characters.Role, move characters.
 	if err != nil {
 		return nil, 0, true, err
 	}
-	fame, _ = wornFame567(items, r.Level)
+	fame, _ = roleFame567(store, r.ID, items, r.Level)
 	r.Fame = fame
 	packets, err = creatureMovePackets(r, move, items, entry, trees, xp)
 	return packets, fame, true, err

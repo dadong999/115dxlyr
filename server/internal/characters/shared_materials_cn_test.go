@@ -156,3 +156,50 @@ func TestSharedMaterialsCNOverflowRollsBack(t *testing.T) {
 		t.Fatal(n, total, err)
 	}
 }
+
+func TestAccountInventorySoulsMigration(t *testing.T) {
+	s, first := dungeonEntryStore(t, 156)
+	ctx := t.Context()
+	if err := s.OpenQuests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Create(ctx, "Second", 0, make([]byte, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy shared-material rows (space 36) plus a carried bag stack.
+	if _, err := s.db.Exec(`INSERT INTO account_materials_cn(account,template,quantity) VALUES('local-stage1',10415190,249),('local-stage1',10415191,69999)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO stackable_items VALUES(?,126,10415191,13)", first); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.EnableSharedMaterialsCN(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Shared table is back to the 17 C# entries.
+	var slots int
+	if err := s.db.QueryRow("SELECT count(*) FROM shared_material_slots_cn").Scan(&slots); err != nil || slots != 17 {
+		t.Fatal(slots, err)
+	}
+	if b, err := s.SharedMaterialsCN(ctx, first); err != nil || b != (MaterialBalancesCN{}) {
+		t.Fatalf("souls must leave space 36: %+v %v", b, err)
+	}
+	if raw, ok, err := s.CompatRead(ctx, first, "x"); ok || err != nil {
+		_ = raw
+	}
+	got, err := s.AccountInventoryCN(ctx, second.ID)
+	if err != nil || len(got) != 2 || got[0].Template != 10415190 || got[0].Quantity != 249 || got[1].Template != 10415191 || got[1].Quantity != 70012 {
+		t.Fatalf("account inventory %+v %v", got, err)
+	}
+	var left int
+	if err := s.db.QueryRow("SELECT count(*) FROM account_materials_cn WHERE template IN (10415190,10415191)").Scan(&left); err != nil || left != 0 {
+		t.Fatal("legacy rows left", left, err)
+	}
+	item, err := s.CreditAccountInventoryCN(ctx, first, 10415191, 5)
+	if err != nil || item.Slot != got[1].Slot || item.Quantity != 70017 {
+		t.Fatalf("credit %+v %v", item, err)
+	}
+}

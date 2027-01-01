@@ -82,8 +82,27 @@ func TestLocalRaidCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 1+len(raids.types) || ids[0].Type != 22 || ids[0].Port != 40629 || ids[1].Type != 82 || ids[1].ChannelNo != 20 || ids[1].Port != 40630 {
-		t.Errorf("incorrect local directory %+v", ids)
+	// 特殊频道(交易行/五陵/云上长安/梦境之塔/赤红铁矿/竞拍厅/世界领主/
+	// 悖论迷宫/余烬之抵抗)排在攻坚/军团记录之后,各自拥有独立端口。
+	special := []uint32{3, 56, 69, 100, 106, 110, 113, 118, 130}
+	if len(ids) != 1+len(raids.types)+len(special) || ids[0].Type != 22 || ids[0].Port != 40629 || ids[1].Type != 82 || ids[1].ChannelNo != 20 || ids[1].Port != 40630 {
+		t.Errorf("incorrect local directory length=%d raids=%d ids=%+v", len(ids), len(raids.types), ids)
+	}
+	seenTypes := map[uint32]bool{}
+	for _, id := range ids {
+		seenTypes[id.Type] = true
+	}
+	for _, typ := range special {
+		if !seenTypes[typ] {
+			t.Errorf("special channel type %d missing from local directory", typ)
+		}
+	}
+	for _, typ := range special {
+		if room, ok := table.Rooms[typ]; ok {
+			if _, ok := table.Admissions[typ]; !ok {
+				t.Errorf("special channel %d has room %+v but no admission", typ, room)
+			}
+		}
 	}
 	t.Logf("directory %+v", ids)
 	for _, route := range localRaidRoutes {

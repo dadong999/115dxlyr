@@ -307,8 +307,12 @@ func TestStage3ChannelTownRealSource(t *testing.T) {
 	if _, ok := table.Rooms[22]; ok {
 		t.Fatal("ordinary channel type 22 must not have a content room")
 	}
-	if len(table.Admissions) != 54 {
-		t.Fatalf("admissions = %d, want 54 (46 enterable + 8 additional content types)", len(table.Admissions))
+	// 46 enterable + 8 additional content types + 118 supplemented from cs_channeldetails.
+	if len(table.Admissions) != 55 {
+		t.Fatalf("admissions = %d, want 55 (46 enterable + 8 additional + 118 level supplement)", len(table.Admissions))
+	}
+	if e, ok := table.Admissions[118]; !ok || e.MinimumLevel == nil || *e.MinimumLevel != 115 {
+		t.Fatalf("118 admission = %+v (ok %v), want level 115 supplement", e, ok)
 	}
 	wantEvent := map[uint32]int{103: 0, 111: 812, 112: 899, 117: 0, 119: 0, 120: 899, 121: 689, 122: 0, 126: 689}
 	for typ, event := range wantEvent {

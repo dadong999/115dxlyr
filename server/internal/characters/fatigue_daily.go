@@ -123,5 +123,8 @@ func (s *Store) RefreshDailyFatigue(ctx context.Context, now time.Time) error {
 }
 func (s *Store) FatigueState(ctx context.Context, role int64) (used, limit uint16, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT fatigue_used,fatigue FROM characters WHERE id=?`, role).Scan(&used, &limit)
+	if err == nil && limit > 0 && uint32(limit)+uint32(BlackDiamondBonus) <= 65535 && s.BlackDiamondActive(ctx, role) {
+		limit += BlackDiamondBonus
+	}
 	return
 }

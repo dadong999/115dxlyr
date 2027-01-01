@@ -20,7 +20,7 @@ import (
 // 三份样本与实际背包对得上:`10 44 18 d2 08`(格 68、模板 1106)、
 // `10 5c 18 c0 ed fb 04`(格 92、模板 10417856)。
 type DiscardRequest struct {
-	Reason   byte // 1 手动丢弃，2 战斗技能消耗
+	Reason   byte // 1 手动丢弃，2 普通技能材料，3/5 晶体契约技能材料
 	Space    byte
 	Slot     uint16
 	Template uint32
@@ -90,7 +90,7 @@ func DecodeItemRemoval(b []byte) (DiscardRequest, error) {
 				seen |= 1 << index
 				values[index] = value
 			}
-			if seen != 15 || (values[0] != 1 && values[0] != 2) || values[1] > 32767 || values[2] == 0 || values[3] == 0 {
+			if seen != 15 || (values[0] != 1 && values[0] != 2 && values[0] != 3 && values[0] != 5) || values[1] > 32767 || values[2] == 0 || values[3] == 0 {
 				return r, fmt.Errorf("unsupported item removal entry")
 			}
 			r.Reason, r.Slot, r.Template, r.Count = byte(values[0]), uint16(values[1]), values[2], values[3]

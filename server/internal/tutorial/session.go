@@ -222,8 +222,10 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 			return out, nil
 		}
 		s.Loaded = true
-		state := binary.LittleEndian.AppendUint16([]byte{1}, s.Actor)
-		state = append(state, 1)
+		// 场景内用户状态:与 C# UserStateCn115.Scene(actor) 一致的 16 字节
+		// [1, actorLo, actorHi, 1, 0...];旧版只发了前 4 字节,CN115 客户端解析
+		// 不完整会被当作场景状态变更而清掉本地角色模型。
+		state := gamewire.UserStateSceneCN(s.Actor)
 		if s.Order != nil && s.PrimevalRoad == nil {
 			first := s.orderStateID()
 			return []Packet{
@@ -609,7 +611,10 @@ func (s *Session) Start() ([]Packet, error) {
 	if r := s.Order; r != nil && s.PrimevalRoad == nil && s.Dungeon.ID != 100005014 {
 		packets = append(packets, Packet{"order_boundary_reward", 0, 2853, gamewire.OrderBoundaryReward(r.PrimerGrade, r.OathGrade, r.RewardBoostIndex)})
 	}
-	return append(packets, Packet{"tutorial_start_map", 0, 29, body}), nil
+	packets = append(packets, Packet{"tutorial_start_map", 0, 29, body})
+	// C# InstallRoom 之后紧跟 SendDungeonUserStateAsync:op3 = options.SceneUserStateHex
+	// 并把角色号写进 [1:3],客户端据此进入"场景内"状态并重新应用角色模型。
+	return append(packets, Packet{"tutorial_scene_user_state", 0, 3, gamewire.UserStateDungeonCN(s.Actor)}), nil
 }
 
 func (s *Session) spendRoomFatigue(room catalog.Room) ([]Packet, error) {

@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+	"strings"
+	"sync"
 
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
@@ -13,8 +15,10 @@ import (
 )
 
 type historyFonts567 struct {
-	items map[uint32]catalog.HistoryFont567
-	skins map[uint32]bool
+	items   map[uint32]catalog.HistoryFont567
+	skins   map[uint32]bool
+	tickets *catalog.UpgradeTicketCatalog
+	mu      sync.Mutex
 }
 
 func loadHistoryFonts567(products map[uint32]catalog.HistoryProduct567, tickets *catalog.UpgradeTicketCatalog) (historyFonts567, error) {
@@ -26,7 +30,7 @@ func loadHistoryFonts567(products map[uint32]catalog.HistoryProduct567, tickets 
 	for _, def := range items {
 		skins[def.SkinID] = true
 	}
-	return historyFonts567{items, skins}, nil
+	return historyFonts567{items: items, skins: skins, tickets: tickets}, nil
 }
 
 func selectedFont567(category byte, skin uint32) entryPacket {
@@ -41,7 +45,7 @@ func selectedFont567(category byte, skin uint32) entryPacket {
 func (f historyFonts567) packets(state characters.FontState567) []entryPacket {
 	ids := []uint32{catalog.NormalFont567, catalog.CumulativeFont567}
 	for _, id := range state.Owned {
-		if f.skins[id] && id != catalog.NormalFont567 && id != catalog.CumulativeFont567 {
+		if id != 0 && id != catalog.NormalFont567 && id != catalog.CumulativeFont567 && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
@@ -81,7 +85,7 @@ func (f historyFonts567) snapshot(store *characters.Store, role int64) ([]entryP
 	return f.packets(state), nil
 }
 
-func (f historyFonts567) handle(store *characters.Store, role characters.Role, op uint16, p []byte, inTown, raid bool) ([]entryPacket, bool, error) {
+func (f *historyFonts567) handle(store *characters.Store, role characters.Role, op uint16, p []byte, inTown, raid bool) ([]entryPacket, bool, error) {
 	if len(f.items) == 0 {
 		return nil, false, nil
 	}
@@ -100,7 +104,7 @@ func (f historyFonts567) handle(store *characters.Store, role characters.Role, o
 			return nil, false, nil
 		}
 		action := le.Uint32(p[7:])
-		if action != 198 && action != 169 {
+		if action != 198 && action != 169 && action != 199 {
 			return nil, false, nil
 		}
 		// The wire action names the operation only. The store resolves
@@ -112,7 +116,16 @@ func (f historyFonts567) handle(store *characters.Store, role characters.Role, o
 		if !inTown || !bytes.Equal(p, want[:]) {
 			return fail(fmt.Errorf("invalid damage font registration"))
 		}
-		state, item, fresh, err := store.RegisterFont567(ctx, role.ID, le.Uint16(p), f.items, raid)
+		slot := le.Uint16(p)
+		template, terr := store.StackableTemplateAt(ctx, role.ID, slot)
+		if terr != nil {
+			return fail(terr)
+		}
+		def, resolved := f.resolve(template)
+		if !resolved {
+			return fail(fmt.Errorf("unavailable damage font item"))
+		}
+		state, item, fresh, err := store.RegisterFont567(ctx, role.ID, slot, map[uint32]catalog.HistoryFont567{template: def}, raid)
 		if err != nil {
 			return fail(err)
 		}
@@ -140,10 +153,15 @@ func (f historyFonts567) handle(store *characters.Store, role characters.Role, o
 			return nil, false, nil
 		}
 		var unused [19 * 4]byte
-		if len(p) != 88 || le.Uint32(p[4:]) != 0 || !bytes.Equal(p[12:], unused[:]) || !f.skins[le.Uint32(p[8:])] {
+		skin := le.Uint32(p[8:])
+		state, serr := store.HistoryFonts567(ctx, role.ID)
+		if serr != nil {
+			return fail(serr)
+		}
+		known := f.skins[skin] || slices.Contains(state.Owned, skin)
+		if len(p) != 88 || le.Uint32(p[4:]) != 0 || !bytes.Equal(p[12:], unused[:]) || !known {
 			return fail(fmt.Errorf("invalid damage font selection"))
 		}
-		skin := le.Uint32(p[8:])
 		if err := store.SelectFont567(ctx, role.ID, category, skin); err != nil {
 			return fail(err)
 		}
@@ -153,4 +171,60 @@ func (f historyFonts567) handle(store *characters.Store, role characters.Role, o
 		return []entryPacket{selectedFont567(byte(category), skin), {"history_font_applied", 1, 1565, ack}}, true, nil
 	}
 	return nil, false, nil
+}
+
+// resolve accepts newer damage font consumables (for example 490044737 with
+// skin 400000099) that are not part of the historical shop list. The script
+// carries [action type] [add skin storage] <skin> and a DamageFont icon.
+func (f *historyFonts567) resolve(template uint32) (catalog.HistoryFont567, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if def, ok := f.items[template]; ok {
+		return def, true
+	}
+	if f.tickets == nil {
+		return catalog.HistoryFont567{}, false
+	}
+	it, ok := f.tickets.StackableDef(template)
+	if !ok || !it.Stackable || it.Kind != "[waste]" || it.MinimumLevel > 1 {
+		return catalog.HistoryFont567{}, false
+	}
+	cells := it.Source.Cells
+	skin := uint32(0)
+	targetOK := false
+	fontIcon := false
+	def := catalog.HistoryFont567{}
+	for i, c := range cells {
+		if c.Type != 3 {
+			continue
+		}
+		switch c.Text {
+		case "[action type]":
+			j := i + 1
+			if j+2 < len(cells) && cells[j].Type == 6 && cells[j].Text == "[add skin storage]" && cells[j+1].Type == 0 && cells[j+1].Value > 0 {
+				skin = uint32(cells[j+1].Value)
+			}
+		case "[action target]":
+			if i+1 < len(cells) && cells[i+1].Type == 6 && (cells[i+1].Text == "[character]" || cells[i+1].Text == "[account]") {
+				targetOK = true
+			}
+		case "[icon]":
+			if i+1 < len(cells) && cells[i+1].Type == 6 && strings.Contains(strings.ToLower(cells[i+1].Text), "damagefont") {
+				fontIcon = true
+			}
+		case "[action usable place]":
+			for j := i + 1; j < len(cells) && cells[j].Type != 3; j++ {
+				if cells[j].Type == 6 && cells[j].Text == "[dont use assult]" {
+					def.ExcludeRaid = true
+				}
+			}
+		}
+	}
+	if skin == 0 || !targetOK || !fontIcon {
+		return catalog.HistoryFont567{}, false
+	}
+	def.SkinID = skin
+	f.items[template] = def
+	f.skins[skin] = true
+	return def, true
 }

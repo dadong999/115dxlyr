@@ -226,3 +226,49 @@ func grantCreatureTx(ctx context.Context, tx *sql.Tx, role int64, template uint3
 	}
 	return nil
 }
+
+// FeedCreature567 consumes one [feed] stack at the carried slot and fills the
+// equipped creature's satiety to 100 in a single transaction.
+func (s *Store) FeedCreature567(ctx context.Context, role int64, slot uint16, template uint32) (Item, Item, error) {
+	var used, pet Item
+	if s == nil || role <= 0 || template == 0 {
+		return used, pet, fmt.Errorf("缺少宠物饲料")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return used, pet, err
+	}
+	defer tx.Rollback()
+	var qty int64
+	if err = tx.QueryRowContext(ctx, `SELECT quantity FROM stackable_items WHERE character_id=? AND slot=? AND template=? AND quantity>0`, role, slot, template).Scan(&qty); err != nil {
+		return used, pet, fmt.Errorf("背包中未找到宠物饲料")
+	}
+	if _, err = tx.ExecContext(ctx, creatureSchema); err != nil {
+		return used, pet, err
+	}
+	var petID int64
+	var satiety int
+	if err = tx.QueryRowContext(ctx, `SELECT i.id,p.satiety FROM items i JOIN item_creature p ON p.item_id=i.id
+		WHERE i.character_id=? AND i.space=3 AND i.slot=26`, role).Scan(&petID, &satiety); err != nil {
+		return used, pet, fmt.Errorf("未装备宠物，无法喂食")
+	}
+	if satiety >= 100 {
+		return used, pet, fmt.Errorf("宠物饱食度已满，未消耗饲料")
+	}
+	if qty == 1 {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM stackable_items WHERE character_id=? AND slot=? AND template=?`, role, slot, template); err != nil {
+			return used, pet, err
+		}
+	} else if _, err = tx.ExecContext(ctx, `UPDATE stackable_items SET quantity=quantity-1 WHERE character_id=? AND slot=? AND template=?`, role, slot, template); err != nil {
+		return used, pet, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE item_creature SET satiety=100 WHERE item_id=?`, petID); err != nil {
+		return used, pet, err
+	}
+	if err = tx.Commit(); err != nil {
+		return used, pet, err
+	}
+	used = Item{Space: 0, Slot: slot, Template: template, Quantity: uint32(qty - 1)}
+	pet, err = s.ActiveCreature(ctx, role)
+	return used, pet, err
+}

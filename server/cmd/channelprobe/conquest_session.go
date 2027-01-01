@@ -96,6 +96,9 @@ func (s *conquestSession) board(now time.Time) ([]gamewire.RaidPacket, error) {
 		s.view.Deadline = until.Unix()
 		s.view.RemainingSeconds = uint32(max(0, (until.Sub(now)+time.Second-1)/time.Second))
 	}
+	if s.view.Content == 37 && s.phase == conquestCountdown && !s.deadline.IsZero() {
+		s.view.Deadline = s.deadline.Unix()
+	}
 	if s.scene != nil {
 		s.view.CoinsUsed = s.coinsBefore + uint32(s.scene.RaidCoinsUsed())
 		s.view.RemainingCoins = uint32(max(0, s.coinLimit()-int(s.view.CoinsUsed)))
@@ -266,7 +269,17 @@ func (s *conquestSession) begin(now time.Time, c conquestClient, req gamewire.Co
 	s.view = gamewire.ConquestState{Content: r.Content, Rotation: uint32(rotation), RemainingCoins: uint32(r.CoinLimit), Dungeon: mazes[0].ID, KeyGauge: 1, HiddenNamedAlive: r.HiddenNamed != 0}
 	s.route, s.mazes = route, mazes
 	s.run = fmt.Sprintf("conquest-%d-%d-%d", s.owner, r.Content, now.UnixNano())
-	s.phase, s.nextAt = conquestCountdown, now.Add(time.Duration(r.StartSeconds)*time.Second)
+	startDelay := time.Duration(r.StartSeconds) * time.Second
+	// The Final Trial loading screen closes the connection about 2.5s after
+	// N2867 when no room packets have arrived yet; keep its preparation window
+	// shorter than the client's own 3s countdown so N23/N28/N29 land in time.
+	if r.Content == 37 && startDelay > 1200*time.Millisecond {
+		startDelay = 1200 * time.Millisecond
+	}
+	s.phase, s.nextAt = conquestCountdown, now.Add(startDelay)
+	// C# keeps the full run deadline while preparing; the Final Trial client
+	// reads it from N2867 even during the countdown.
+	s.deadline = now.Add(startDelay + time.Duration(r.TimeLimitSeconds)*time.Second)
 	s.setupBoard()
 	return s.withBoard(now, ack)
 }

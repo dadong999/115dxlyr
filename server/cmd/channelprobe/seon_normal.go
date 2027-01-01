@@ -67,7 +67,7 @@ func selectSeonNormal(store *characters.Store, role int64, ds catalog.Dungeons, 
 	if err != nil {
 		return catalog.Dungeon{}, err
 	}
-	fame, _ := wornFame567(items, level)
+	fame, _ := roleFame567(store, role, items, level)
 	return chooseSeonNormal(ds, request, level, town.Position.Town, town.Position.Area, fame)
 }
 

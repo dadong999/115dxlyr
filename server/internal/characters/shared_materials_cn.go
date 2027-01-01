@@ -8,6 +8,10 @@ import (
 
 // CN uses list 36 for display and main-list addresses 363..379 for costs.
 // The order is part of the client protocol, not the numerical item order.
+// C# SqliteAccountMaterialStore.ItemIds has exactly these 17 entries.
+// 10415190(微光灵魂)、10415191(光辉灵魂) carry [stack in account inventory]
+// in 56.7.15 and therefore live in the account inventory (space 44), not in
+// space 36; see account_inventory_cn.go.
 const FirstSharedMaterialSlotCN = 363
 
 var sharedMaterialIDsCN = [...]uint32{
@@ -45,6 +49,8 @@ func (s *Store) openSharedMaterialsCN(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS shared_material_slots_cn(template INTEGER PRIMARY KEY,slot INTEGER UNIQUE NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS account_materials_cn(account TEXT NOT NULL,template INTEGER NOT NULL,
 			quantity INTEGER NOT NULL CHECK(quantity BETWEEN 0 AND 4294967295),PRIMARY KEY(account,template))`,
+		`CREATE TABLE IF NOT EXISTS account_inventory_items_cn(account TEXT NOT NULL,slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 63),
+			template INTEGER NOT NULL,quantity INTEGER NOT NULL CHECK(quantity BETWEEN 0 AND 4294967295),PRIMARY KEY(account,slot))`,
 		`CREATE VIEW IF NOT EXISTS carried_stacks_cn AS
 			SELECT character_id,slot,template,quantity FROM stackable_items
 			UNION ALL SELECT c.id,m.slot,b.template,b.quantity FROM characters c
@@ -67,9 +73,16 @@ func (s *Store) EnableSharedMaterialsCN(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The table is a pure projection of sharedMaterialIDsCN. Rebuild it in one
+	// statement batch: adding a soul in the middle shifts later items to a new
+	// slot, which would otherwise collide with the old UNIQUE(slot) holder
+	// before its template row is updated (e.g. 10415190 -> 380 while the old
+	// 10415191 row still owns 380).
+	if _, err = tx.ExecContext(ctx, `DELETE FROM shared_material_slots_cn`); err != nil {
+		return err
+	}
 	for i, template := range sharedMaterialIDsCN {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO shared_material_slots_cn(template,slot) VALUES(?,?)
-			ON CONFLICT(template) DO UPDATE SET slot=excluded.slot`, template, FirstSharedMaterialSlotCN+i); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO shared_material_slots_cn(template,slot) VALUES(?,?)`, template, FirstSharedMaterialSlotCN+i); err != nil {
 			return err
 		}
 	}
@@ -95,6 +108,9 @@ func (s *Store) EnableSharedMaterialsCN(ctx context.Context) error {
 		if _, err = tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("migrate CN shared materials: %w", err)
 		}
+	}
+	if err = migrateAccountInventorySoulsCN(ctx, tx); err != nil {
+		return fmt.Errorf("migrate CN account inventory: %w", err)
 	}
 	return tx.Commit()
 }
@@ -201,4 +217,10 @@ func debitSharedCN(ctx context.Context, tx *sql.Tx, role int64, slot uint16, tem
 		err = ErrInsufficientStack
 	}
 	return item, err
+}
+
+// SharedMaterialTemplateCN reports whether template is one of the 17
+// account-shared materials routed to space 36 / account_materials_cn.
+func SharedMaterialTemplateCN(template uint32) bool {
+	return sharedSlotCN(template) != 0
 }

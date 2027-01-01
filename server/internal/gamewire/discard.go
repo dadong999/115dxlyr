@@ -27,12 +27,18 @@ func DiscardAck(body []byte) []byte {
 // SkillMaterialReply confirms a reason-2 C18 with the charged slot and
 // count. The client expects a length-prefixed reply, not the request body.
 func SkillMaterialReply(space byte, slot uint16, count uint32, success bool) []byte {
+	return SkillMaterialReplyReason(space, slot, count, 2, success)
+}
+
+// SkillMaterialReplyReason echoes the consumed entry's reason (2 normal skill
+// material, 3/5 crystal contract material) like C# SkillMaterialCn115.Reply.
+func SkillMaterialReplyReason(space byte, slot uint16, count uint32, reason byte, success bool) []byte {
 	body := binary.AppendUvarint([]byte{8}, uint64(space))
 	out := []byte{0, 19, 0}
 	if success {
 		row := binary.AppendUvarint([]byte{8}, uint64(slot))
 		row = binary.AppendUvarint(append(row, 16), uint64(count))
-		row = append(row, 24, 2)
+		row = append(row, 24, reason)
 		body = append(body, 18, byte(len(row)))
 		body = append(body, row...)
 		body = binary.AppendUvarint(append(body, 24), ^uint64(0))
