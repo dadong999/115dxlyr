@@ -11,6 +11,12 @@ import (
 	"dnflocal/internal/world"
 )
 
+// michaelaJudgmentStartDelay is shorter than the four-second ordinary
+// Michaela countdown: the 56.5.15 Judgment countdown expires around three
+// seconds after N581/N9, and the live client closes the connection when the
+// world snapshot has not arrived at that point.
+const michaelaJudgmentStartDelay = 2 * time.Second
+
 // Only the immutable rules are shared by connections. A raid owns one layout
 // from countdown through settlement, including any number of camp returns.
 type judgmentRun struct {
@@ -65,7 +71,7 @@ func (m *raidSession) startJudgment(now time.Time, r gamewire.RaidRoster, town *
 		return nil, err
 	}
 	m.battle = &judgmentRun{board: board, retry: make(map[uint32]time.Time)}
-	m.roster, m.countdown, m.readyAt = r, now, now.Add(gamewire.MichaelaStartDelay)
+	m.roster, m.countdown, m.readyAt = r, now, now.Add(michaelaJudgmentStartDelay)
 	return packets, nil
 }
 
