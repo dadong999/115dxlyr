@@ -21,11 +21,15 @@ func oathNodePackets(store *characters.Store, rules *catalog.OathSelections, rol
 		change, parseErr = gamewire.DecodeOathSelection(request)
 	}
 	choice, err := store.OathNode(context.Background(), role, rules, change)
+	reinforce, rfErr := store.OathReinforceState567(context.Background(), role)
+	if rfErr != nil {
+		return nil, rfErr
+	}
 	if request == nil {
 		if err != nil || choice == 0 {
 			return nil, err
 		}
-		return []gamewire.RaidPacket{gamewire.OathSelectionSnapshot(choice)}, nil
+		return []gamewire.RaidPacket{gamewire.OathSelectionSnapshotReinforced(choice, reinforce[:])}, nil
 	}
 	if err == nil && choice == 0 {
 		return nil, nil
@@ -36,5 +40,5 @@ func oathNodePackets(store *characters.Store, rules *catalog.OathSelections, rol
 	if err != nil {
 		return []gamewire.RaidPacket{gamewire.OathSelectionResult(false)}, err
 	}
-	return []gamewire.RaidPacket{gamewire.OathSelectionResult(true), gamewire.OathSelectionSnapshot(choice)}, nil
+	return []gamewire.RaidPacket{gamewire.OathSelectionResult(true), gamewire.OathSelectionSnapshotReinforced(choice, reinforce[:])}, nil
 }

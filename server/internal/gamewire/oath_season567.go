@@ -44,14 +44,28 @@ func OathProgressEntry567(season catalog.OathSeason567, level byte, state charac
 	for i, row := range state.Week {
 		// Keep the notification/level-up markers zero on a full snapshot.
 		r := weekly[4+28*i:]
+		kind := row.Kind
+		if kind == 0 {
+			kind = 6 // etc, including event items
+		}
 		binary.LittleEndian.PutUint32(r[4:], row.Source)
-		binary.LittleEndian.PutUint32(r[8:], 6) // etc, including event items
+		binary.LittleEndian.PutUint32(r[8:], kind)
 		binary.LittleEndian.PutUint32(r[12:], row.Count)
 		binary.LittleEndian.PutUint32(r[16:], row.XP)
+		r[24] = row.Client
 	}
 	binary.LittleEndian.PutUint32(weekly[len(weekly)-8:], state.XP)
+	binary.LittleEndian.PutUint32(weekly[len(weekly)-4:], state.Claimed)
+	history := make([]byte, 8) // u32 count + u32 reserved(0)
+	binary.LittleEndian.PutUint32(history[0:4], uint32(len(state.History)))
+	for _, row := range state.History {
+		history = binary.LittleEndian.AppendUint32(history, uint32(len(row.CharacterName)))
+		history = append(history, row.CharacterName...)
+		history = binary.LittleEndian.AppendUint32(history, row.ItemID)
+		history = binary.LittleEndian.AppendUint32(history, row.CreatedAt)
+	}
 	return []RaidPacket{
-		{Kind: 0, ID: 2852, Body: make([]byte, 8)}, // history count and reserved word
+		{Kind: 0, ID: 2852, Body: history},
 		{Kind: 0, ID: 2798, Body: weekly},
 	}
 }
