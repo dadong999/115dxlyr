@@ -13,7 +13,11 @@ import (
 // Always use the actor encoded in the outgoing profile. During initial entry
 // and role switches the session's selected pointer may still refer to another
 // character. Only the identical, owned role ID is queried by Emblems567.
-func withEmblems567(store *characters.Store, body []byte) ([]byte, error) {
+func withEmblems567(store *characters.Store, body []byte, syms ...[]byte) ([]byte, error) {
+	var symbols []byte
+	if len(syms) > 0 {
+		symbols = syms[0]
+	}
 	if store == nil || !gamewire.IsEntry565ActorBasic(body) {
 		return nil, fmt.Errorf("invalid star profile")
 	}
@@ -25,7 +29,7 @@ func withEmblems567(store *characters.Store, body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gamewire.WithActorEmblems567(body, board)
+	return gamewire.WithActorEmblemsAndSymbols567(body, board, symbols)
 }
 
 type emblemReceipt567 struct {

@@ -80,6 +80,18 @@ func ParseHolySet(b []byte) (uint32, error) {
 	return 0, fmt.Errorf("unknown holy set")
 }
 
+// C2474/C2475 holy unseal requests carry no selector and share one 16-byte
+// result. The native failure code is 19; success reserved bytes stay zero.
+func HolyUnsealResult(success bool) []byte {
+	b := make([]byte, 16)
+	if success {
+		b[0] = 1
+	} else {
+		binary.LittleEndian.PutUint16(b[1:], 19)
+	}
+	return b
+}
+
 // The failure code moves the window metadata by two bytes. C2474 uses
 // the same 16-byte result, with a zero-valued request.
 func (r ArmoryRequest) Result(success bool) []byte {

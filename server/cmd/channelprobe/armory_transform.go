@@ -175,8 +175,15 @@ func (a *armoryCatalog) changeEquipment(store *characters.Store, role characters
 	var req gamewire.ArmoryRequest
 	var target uint32
 	var err error
+	holy := op == 2474 || op == 2475
+	result := func(success bool) []byte {
+		if holy {
+			return gamewire.HolyUnsealResult(success)
+		}
+		return req.Result(success)
+	}
 	switch op {
-	case 2474:
+	case 2474, 2475:
 		target, err = gamewire.ParseHolySet(body)
 	case 2260:
 		req, err = gamewire.ParseArmoryTransform(body)
@@ -184,10 +191,10 @@ func (a *armoryCatalog) changeEquipment(store *characters.Store, role characters
 		err = fmt.Errorf("unknown armory command")
 	}
 	if err != nil {
-		return req.Result(false), err
+		return result(false), err
 	}
 	if a == nil || store == nil || !ready || role.Level < 115 || len(a.baseSet) != 132 {
-		return req.Result(false), fmt.Errorf("armory unavailable")
+		return result(false), fmt.Errorf("armory unavailable")
 	}
 	err = store.ChangeArmoryOnce(context.Background(), role.ID, key, body, a.initial, a.baseSet, func(items []characters.Item, stock map[uint32]uint32, current uint32) (characters.ArmoryChange, error) {
 		worn := make(map[uint16]characters.Item)
@@ -200,14 +207,14 @@ func (a *armoryCatalog) changeEquipment(store *characters.Store, role characters
 			}
 		}
 		var change characters.ArmoryChange
-		if op == 2474 {
+		if holy {
 			set, err := a.canUnseal(worn, current, target)
 			change.HolySet = set
 			return change, err
 		}
 		return a.planTransform(req, worn, bag, stock, current)
 	})
-	return req.Result(err == nil), err
+	return result(err == nil), err
 }
 
 // Ascended armor first consumes an owned, same-slot epic of the requested

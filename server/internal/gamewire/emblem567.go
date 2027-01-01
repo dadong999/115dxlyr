@@ -136,3 +136,23 @@ func EmblemReply567(r characters.EmblemChange567, success bool) []byte {
 	}
 	return b
 }
+
+// WithActorEmblemsAndSymbols567 projects both the star emblem board and the
+// 15-byte symbol emblem resonance state into the final 16 bytes of the same
+// 124-byte entity tail (bytes 108..123).
+func WithActorEmblemsAndSymbols567(body []byte, board characters.EmblemBoard567, symbols []byte) ([]byte, error) {
+	out, err := WithActorEmblems567(body, board)
+	if err != nil {
+		return nil, err
+	}
+	if len(symbols) != 15 {
+		return out, nil
+	}
+	at, err := ActorEmblemOffset567(out)
+	if err != nil {
+		return nil, err
+	}
+	copy(out[at+108:at+123], symbols[:15])
+	out[at+123] = 0
+	return out, nil
+}

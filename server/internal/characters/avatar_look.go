@@ -150,3 +150,135 @@ func (s *Store) setAvatarLook(ctx context.Context, role int64, m BagMove, rule A
 	}
 	return tx.Commit()
 }
+
+// RepairAvatarLinks assigns an appearance source to worn clone avatars that
+// have no link. Characters equipped through paths that bypass MoveAvatar
+// (starter/GM mail/preset migration) otherwise carry clone items with an
+// empty AvatarLook, so the client renders no avatar at all (naked).
+// Only unlinked normal avatars of the same part in the avatar bag are used.
+func (s *Store) RepairAvatarLinks(ctx context.Context, role int64, rule AvatarRule) (int, error) {
+	if rule == nil || role <= 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	type row struct {
+		id, slot int64
+		tmpl     uint32
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,space,slot,template FROM items WHERE character_id=? AND (space=3 AND slot BETWEEN 0 AND 11 OR space=1) ORDER BY space DESC, slot`, role)
+	if err != nil {
+		return 0, err
+	}
+	var worn [12]row
+	bag := []row{}
+	for rows.Next() {
+		var space int
+		var r row
+		if err := rows.Scan(&r.id, &space, &r.slot, &r.tmpl); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if space == 3 {
+			if r.slot >= 0 && r.slot < 12 {
+				worn[r.slot] = r
+			}
+		} else {
+			bag = append(bag, r)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	links := map[int64]int64{}
+	lrows, err := tx.QueryContext(ctx, `SELECT a.clone_id,a.look_id FROM avatar_looks a JOIN items i ON i.id=a.clone_id WHERE i.character_id=?`, role)
+	if err != nil {
+		return 0, err
+	}
+	for lrows.Next() {
+		var c, l int64
+		if err := lrows.Scan(&c, &l); err != nil {
+			lrows.Close()
+			return 0, err
+		}
+		links[c] = l
+	}
+	lrows.Close()
+	if err := lrows.Err(); err != nil {
+		return 0, err
+	}
+	bagByID := map[int64]int{}
+	for i, b := range bag {
+		bagByID[b.id] = i
+	}
+	used := map[int64]bool{}
+	for cid, lid := range links {
+		idx, ok := bagByID[lid]
+		if !ok {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM avatar_looks WHERE clone_id=?", cid); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		b := bag[idx]
+		p, clone, ok := rule(b.tmpl)
+		if !ok || clone || p > 11 {
+			continue
+		}
+		used[lid] = true
+	}
+	repaired := 0
+	for slot := int64(0); slot < 12; slot++ {
+		w := worn[slot]
+		if w.id == 0 {
+			continue
+		}
+		part, clone, ok := rule(w.tmpl)
+		if !ok || !clone || int64(part) != slot {
+			continue
+		}
+		if lid, has := links[w.id]; has {
+			if idx, ok := bagByID[lid]; ok && used[lid] {
+				p, c2, ok2 := rule(bag[idx].tmpl)
+				if ok2 && !c2 && int64(p) == slot {
+					continue
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM avatar_looks WHERE clone_id=?", w.id); err != nil {
+				return 0, err
+			}
+		}
+		pick := -1
+		for i, b := range bag {
+			if used[b.id] {
+				continue
+			}
+			p, c2, ok2 := rule(b.tmpl)
+			if !ok2 || c2 || int64(p) != slot {
+				continue
+			}
+			if pick < 0 || (b.slot == w.slot && bag[pick].slot != w.slot) || (bag[pick].slot != w.slot && b.slot < bag[pick].slot) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO avatar_looks(clone_id,look_id) VALUES(?,?)", w.id, bag[pick].id); err != nil {
+			return 0, err
+		}
+		used[bag[pick].id] = true
+		repaired++
+	}
+	if repaired == 0 {
+		return 0, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return repaired, nil
+}
