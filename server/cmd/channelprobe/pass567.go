@@ -16,8 +16,11 @@ func (s *activitySession) passGain567(key string, gains map[string]uint32) {
 	if s.eligiblePass567 == nil || len(gains) == 0 {
 		return
 	}
-	_, err := s.store.ApplyPass567(context.Background(), s.role, s.eligiblePass567, characters.PassAction567{At: time.Now(), Key: key, Gains: gains})
+	st, err := s.store.ApplyPass567(context.Background(), s.role, s.eligiblePass567, characters.PassAction567{At: time.Now(), Key: key, Gains: gains})
 	s.report("pass-progress", err)
+	if err == nil && st.Role == s.role && st.Eligible {
+		s.report("pass-progress-profile", syncNativeCharacterPassBound567(s.store, s.eligiblePass567, s.send, s.log))
+	}
 }
 func (s *activitySession) notice567(msg string) error {
 	b, err := gamewire.SystemNotice(uint16(s.role), msg)
@@ -83,7 +86,7 @@ func (s *activitySession) passCommand567(p *characters.PassPlan567, args []strin
 	st, err := s.store.ApplyPass567(context.Background(), s.role, p, a)
 	if err != nil {
 		switch {
-		case errors.Is(err, characters.ErrPassBound567), errors.Is(err, characters.ErrPassRole567), errors.Is(err, characters.ErrPassClaim567):
+		case errors.Is(err, characters.ErrPassUnbound567), errors.Is(err, characters.ErrPassBound567), errors.Is(err, characters.ErrPassRole567), errors.Is(err, characters.ErrPassClaim567):
 			return s.notice567(err.Error())
 		case errors.Is(err, characters.ErrCNMailCapacity):
 			return s.notice567("邮箱已满，清理后可重新领取。")
@@ -93,13 +96,16 @@ func (s *activitySession) passCommand567(p *characters.PassPlan567, args []strin
 		}
 	}
 	if st.Role == 0 {
-		return s.notice567(p.Name + "通行券尚未绑定。请用对应职业在普通聊天输入「通行券 免费开通」，免费绑定并开通尊享，或输入「通行券 绑定」只绑定免费档。")
+		return s.notice567(p.Name + "通行券尚未绑定。请用对应职业在普通聊天输入「通行券 绑定」主动指定角色，之后才能输入「通行券 免费开通」开通尊享。")
 	}
 	if st.Role != s.role || !st.Eligible {
-		return s.notice567(fmt.Sprintf("%s通行券已绑定「%s」，请使用对应职业。通行券30级前可输入「通行券 绑定」改绑。", p.Name, st.Owner))
+		return s.notice567(fmt.Sprintf("%s通行券已绑定「%s」，请使用对应职业。指定后不可重新绑定。", p.Name, st.Owner))
 	}
 	if s.log != nil {
 		s.log(map[string]any{"kind": "pass_command", "activity": p.ID, "role": s.role, "level": p.Level(st.PassState567), "premium": st.Premium, "mailed": st.Sent})
+	}
+	if err := syncNativeCharacterPassBound567(s.store, p, s.send, s.log); err != nil {
+		return err
 	}
 	if a.Claim {
 		if st.Sent == 0 {

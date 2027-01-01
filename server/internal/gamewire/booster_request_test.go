@@ -20,3 +20,17 @@ func TestCapturedSingleAndTenBoxRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestWeightedBoosterNative675567(t *testing.T) {
+	p, _ := hex.DecodeString("5f00a30200000000")
+	slot, n, e := DecodeWeightedBooster567(p)
+	if e != nil || slot != 95 || n != 675 {
+		t.Fatal(slot, n, e)
+	}
+	for _, raw := range []string{"5f00000000000000", "5f00112700000000", "5f00a30200000100", "5f00"} {
+		p, _ := hex.DecodeString(raw)
+		if _, _, e := DecodeWeightedBooster567(p); e == nil {
+			t.Fatal(raw)
+		}
+	}
+}

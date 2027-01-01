@@ -58,6 +58,15 @@ func TestCharacterPass567DailyPremiumAndMail(t *testing.T) {
 			check(e)
 			return o
 		}
+		if _, e = s.ApplyPass567(ctx, r.ID, p, PassAction567{At: now, Activate: true}); !errors.Is(e, ErrPassUnbound567) {
+			t.Fatalf("implicit activation: %v", e)
+		}
+		if _, e = s.ApplyPass567(ctx, r.ID, p, PassAction567{At: now, Bind: true, Activate: true}); !errors.Is(e, ErrPassUnbound567) {
+			t.Fatalf("combined implicit activation: %v", e)
+		}
+		if ok, e := s.CharacterPassUnbound567(ctx, "local-stage1", p.ID); e != nil || !ok {
+			t.Fatalf("refused activation changed state: %t %v", ok, e)
+		}
 		st := act(PassAction567{Bind: true})
 		if st.Exp != 100 || st.Premium || st.Role != r.ID {
 			t.Fatal(st)

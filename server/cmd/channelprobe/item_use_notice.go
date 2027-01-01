@@ -44,8 +44,12 @@ func itemUseRefusal(err error, names *sql.DB) string {
 		return "无法开启：道具已过期或有效期数据无法确认。未消耗道具。"
 	case strings.Contains(err.Error(), "minimum level"):
 		return "无法开启：角色等级未达到该道具的使用要求。未消耗道具。"
-	case strings.Contains(err.Error(), "batch count"):
-		return "无法开启：请选择1至100个进行批量开启。未消耗道具。"
+	case strings.Contains(err.Error(), "opens one at a time by source"):
+		return "该道具只能单个开启，未消耗道具。"
+	case strings.Contains(err.Error(), "booster batch source unavailable"), strings.Contains(err.Error(), "invalid native booster batch"):
+		return "该道具批量开启规则尚无法确认，未消耗道具。"
+	case strings.Contains(err.Error(), "invalid native booster quantity"), strings.Contains(err.Error(), "batch count"):
+		return "无法开启：请检查所选数量及道具批量规则，未消耗道具。"
 	case strings.Contains(err.Error(), "selection requires permanent items and town inventory"):
 		return "请在启用永久道具的城镇中开启该自选礼盒，未消耗道具。"
 	case strings.Contains(err.Error(), "avatar box not sourced"):

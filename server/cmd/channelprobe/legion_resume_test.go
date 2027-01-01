@@ -57,7 +57,7 @@ func replayLegion(t *testing.T, rule catalog.LegionSolo, mode byte) *legionRepla
 			if len(x.pool) == 0 {
 				return false, nil
 			}
-			return x.run.settle(x.now, x.town, r.Content, r.Limit, r.RewardPool(x.pool))
+			return x.run.settle(x.now, x.town, r.Content, r.Limit, r.RewardPool(x.pool), false)
 		},
 	}
 	x.send(12, legionPartyRequest(mode))

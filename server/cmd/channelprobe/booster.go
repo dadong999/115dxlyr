@@ -52,9 +52,9 @@ func openBooster(
 ) (characters.Item, []characters.BoosterGranted, error) {
 	return openBoosterBatch(store, role, slot, template, row, resolve, 1)
 }
-func openBoosterBatch(store *characters.Store, role int64, slot uint16, template uint32, row catalog.ShopItem, resolve func(uint32) (catalog.Item, bool), count uint32) (characters.Item, []characters.BoosterGranted, error) {
+func openBoosterBatch(store *characters.Store, role int64, slot uint16, template uint32, row catalog.ShopItem, resolve func(uint32) (catalog.Item, bool), count uint32, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var box characters.Item
-	if count == 0 || count > 100 {
+	if !boosterBatchAllowed567(template, count, permits) {
 		return box, nil, fmt.Errorf("box batch outside bounded request limit")
 	}
 	if !permanentItems && row.Expires != "" {
@@ -67,35 +67,37 @@ func openBoosterBatch(store *characters.Store, role int64, slot uint16, template
 		return box, nil, fmt.Errorf("item %d has no sourced booster table", template)
 	}
 	var rewards []characters.BoosterReward
-	for n := uint32(0); n < count; n++ {
-		picked, e := rollBooster(row.Booster)
-		if e != nil {
-			return box, nil, e
-		}
-		rewardDef, known := resolve(picked.Template)
-		rw := characters.BoosterReward{Template: picked.Template, Count: picked.Count, Durability: rewardDef.Durability}
-		switch {
-		case picked.Template == 2:
-			return box, nil, fmt.Errorf("booster reward template 2 is not an item in the current PVF")
-		case !known:
-			return box, nil, fmt.Errorf("booster reward %d is absent from the catalog", picked.Template)
-		case rewardDef.Stackable:
-			rw.Stackable = true
-			rw.StackLimit = rewardDef.StackLimit
-			min, max, ok := characters.StackableSlotRange(rewardDef.Kind)
-			if !ok {
-				return box, nil, fmt.Errorf("booster reward %d kind %q has no sourced bag page", picked.Template, rewardDef.Kind)
+	for _, batchPart := range boosterBatchChunks567(count, permits) {
+		for n := uint32(0); n < batchPart; n++ {
+			picked, e := rollBooster(row.Booster)
+			if e != nil {
+				return box, nil, e
 			}
-			rw.SlotMin, rw.SlotMax = min, max
+			rewardDef, known := resolve(picked.Template)
+			rw := characters.BoosterReward{Template: picked.Template, Count: picked.Count, Durability: rewardDef.Durability}
+			switch {
+			case picked.Template == 2:
+				return box, nil, fmt.Errorf("booster reward template 2 is not an item in the current PVF")
+			case !known:
+				return box, nil, fmt.Errorf("booster reward %d is absent from the catalog", picked.Template)
+			case rewardDef.Stackable:
+				rw.Stackable = true
+				rw.StackLimit = rewardDef.StackLimit
+				min, max, ok := characters.StackableSlotRange(rewardDef.Kind)
+				if !ok {
+					return box, nil, fmt.Errorf("booster reward %d kind %q has no sourced bag page", picked.Template, rewardDef.Kind)
+				}
+				rw.SlotMin, rw.SlotMax = min, max
+			}
+			rewards = append(rewards, rw)
 		}
-		rewards = append(rewards, rw)
 	}
 	materialCount := uint64(row.NeedMaterialCount) * uint64(count)
 	if materialCount > uint64(^uint32(0)) {
 		return box, nil, fmt.Errorf("batch material overflow")
 	}
 	origin := fmt.Sprintf("booster:%d:%d:%d", role, template, time.Now().UnixNano())
-	box, granted, e := store.UseBooster(context.Background(), characters.BoosterUse{
+	box, granted, e := store.UseBooster(context.Background(), characters.BoosterUse{Batch: boosterBatchPermit567(permits),
 		Count: count,
 		Role:  role, Origin: origin, Slot: slot, Template: template,
 		Material: row.NeedMaterial, MaterialCount: uint32(materialCount),
@@ -107,31 +109,33 @@ func openBoosterBatch(store *characters.Store, role int64, slot uint16, template
 	return box, granted, nil
 }
 
-func openOrderOmenCoupon(l *catalog.OrderLoot, store *characters.Store, role int64, slot uint16, template, count uint32, resolve func(uint32) (catalog.Item, bool)) (characters.Item, []characters.BoosterGranted, error) {
-	if count == 0 || count > 100 {
+func openOrderOmenCoupon(l *catalog.OrderLoot, store *characters.Store, role int64, slot uint16, template, count uint32, resolve func(uint32) (catalog.Item, bool), permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
+	if !boosterBatchAllowed567(template, count, permits) {
 		return characters.Item{}, nil, fmt.Errorf("invalid omen coupon count")
 	}
 	var rewards []characters.BoosterReward
-	for i := uint32(0); i < count; i++ {
-		roll, err := l.RollOmenCoupon(template, nil)
-		if err != nil {
-			return characters.Item{}, nil, err
-		}
-		for _, r := range roll {
-			def, ok := resolve(r.Item)
-			if !ok {
-				return characters.Item{}, nil, fmt.Errorf("missing omen coupon reward %d", r.Item)
+	for _, batchPart := range boosterBatchChunks567(count, permits) {
+		for i := uint32(0); i < batchPart; i++ {
+			roll, err := l.RollOmenCoupon(template, nil)
+			if err != nil {
+				return characters.Item{}, nil, err
 			}
-			reward := characters.BoosterReward{Template: r.Item, Count: r.Count, Stackable: def.Stackable, StackLimit: def.StackLimit, Durability: def.Durability}
-			if def.Stackable {
-				lo, hi, ok := characters.StackableSlotRange(def.Kind)
+			for _, r := range roll {
+				def, ok := resolve(r.Item)
 				if !ok {
-					return characters.Item{}, nil, fmt.Errorf("invalid omen reward page")
+					return characters.Item{}, nil, fmt.Errorf("missing omen coupon reward %d", r.Item)
 				}
-				reward.SlotMin, reward.SlotMax = lo, hi
+				reward := characters.BoosterReward{Template: r.Item, Count: r.Count, Stackable: def.Stackable, StackLimit: def.StackLimit, Durability: def.Durability}
+				if def.Stackable {
+					lo, hi, ok := characters.StackableSlotRange(def.Kind)
+					if !ok {
+						return characters.Item{}, nil, fmt.Errorf("invalid omen reward page")
+					}
+					reward.SlotMin, reward.SlotMax = lo, hi
+				}
+				rewards = append(rewards, reward)
 			}
-			rewards = append(rewards, reward)
 		}
 	}
-	return store.UseBooster(context.Background(), characters.BoosterUse{Count: count, Role: role, Slot: slot, Template: template, Origin: fmt.Sprintf("order-omen:%d:%d", role, time.Now().UnixNano()), Rewards: rewards})
+	return store.UseBooster(context.Background(), characters.BoosterUse{Batch: boosterBatchPermit567(permits), Count: count, Role: role, Slot: slot, Template: template, Origin: fmt.Sprintf("order-omen:%d:%d", role, time.Now().UnixNano()), Rewards: rewards})
 }

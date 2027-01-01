@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"dnflocal/internal/catalog"
 	"encoding/binary"
 	"fmt"
 	"sort"
@@ -124,10 +125,6 @@ func (s *Store) ChangeProgress567(ctx context.Context, role int64, key string, b
 	if e = validate(it, target); e != nil {
 		return out, e
 	}
-	// Reject instead of erasing an existing awakening whose successor quote is not verified.
-	if req.Op != 271 && it.State[197] != 0 {
-		return out, fmt.Errorf("equipment awakening equivalence not verified")
-	}
 	costs := map[uint32]uint32{}
 	for id, q := range group.Materials {
 		if id == 0 || q == 0 {
@@ -228,6 +225,32 @@ func (s *Store) ChangeProgress567(ctx context.Context, role int64, key string, b
 		}
 		if _, e = tx.ExecContext(ctx, "INSERT INTO diregie_progress_567 VALUES(?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET weapon_instance=excluded.weapon_instance,quality=excluded.quality,rules_hash=excluded.rules_hash", role, it.ID, out.Quality, hash); e != nil {
 			return out, e
+		}
+	}
+	// Only exact PVF upgrade transitions can consume a completed awakening.
+	// Do not change awakening while accumulating purification quality.
+	if req.Op != 271 && out.After != it.Template && it.State[197] != 0 {
+		awaken, err := catalog.LoadEquipmentAwaken567()
+		if err != nil {
+			return out, err
+		}
+		next, err := awaken.ProgressAwakening567(it.Template, out.After, it.State[197])
+		if err != nil {
+			return out, err
+		}
+		it.State[197] = next
+	}
+	// The native 17 account material currencies are already moved out of bags
+	// by RestoreSharedMaterials. Debit the authenticated account ledger in this
+	// same transaction; all other currency and bag/vault rules remain unchanged.
+	for id, q := range costs {
+		if id == 0 {
+			continue
+		}
+		if _, active, err := sharedMaterialDelta(ctx, tx, role, id, -int64(q)); err != nil {
+			return out, err
+		} else if active {
+			delete(costs, id)
 		}
 	}
 	if e = spendUpgradeCosts567(ctx, tx, role, costs, useVault); e != nil {

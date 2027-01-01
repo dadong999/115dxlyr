@@ -5,6 +5,8 @@ import (
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -141,4 +143,81 @@ func TestMatureSelectionEmptyOddInventory567(t *testing.T) {
 			t.Fatalf("invalid supplemental inventory accepted: %v", bad)
 		}
 	}
+}
+
+// Empty native space47 is the normal case for characters with no jade.
+func TestMatureSelectionNativeOddSnapshots567(t *testing.T) {
+	for _, items := range [][]characters.Item{nil, {{Space: 47, Slot: 1, Template: 400410181}}} {
+		odd, e := oddInventoryPacket567(items)
+		if e != nil {
+			t.Fatal(e)
+		}
+		plan := []entryPacket{{"selection", 1, 4, []byte{1}}, {"actor_basic", 0, 2, []byte{0}}, odd, {"actor_detail", 0, 2, []byte{1}}}
+		rest, before, e := deferSelectionSupplementalInventory567(plan)
+		if e != nil || len(rest) != 3 || len(before) != 1 || !bytes.Equal(before[0].Body, odd.Body) {
+			t.Fatalf("native jade selection: %v", e)
+		}
+		if len(items) == 0 && len(odd.Body) != 3 {
+			t.Fatalf("unexpected empty size %d", len(odd.Body))
+		}
+		wrong := append([]entryPacket(nil), plan...)
+		wrong[2].Body = append(append([]byte(nil), odd.Body...), 0)
+		if _, _, e = deferSelectionSupplementalInventory567(wrong); e == nil {
+			t.Fatal("malformed odd list accepted")
+		}
+	}
+}
+
+func TestMatureSelectionAllMigratedOddInventories567(t *testing.T) {
+	src := os.Getenv("DNF_TEST_DIAMOND_SAVE")
+	if src == "" {
+		t.Skip("requires migrated snapshot")
+	}
+	b, e := os.ReadFile(src)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := filepath.Join(t.TempDir(), "roles.sqlite")
+	if e = os.WriteFile(f, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	s, e := characters.Open(f)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	roles, e := s.List(t.Context())
+	if e != nil {
+		t.Fatal(e)
+	}
+	var empty, nonempty, eligible int
+	for _, r := range roles {
+		items, e := s.Items(t.Context(), r.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		odd, e := oddInventoryPacket567(items)
+		if e != nil {
+			t.Fatalf("role %d: %v", r.ID, e)
+		}
+		if len(odd.Body) == 3 {
+			empty++
+		} else {
+			nonempty++
+		}
+		if r.Profession == 17 && r.Growth == 1 {
+			eligible++
+			if len(odd.Body) != 3 {
+				t.Fatal("captured role no longer has empty odd inventory")
+			}
+		}
+		_, before, e := deferSelectionSupplementalInventory567([]entryPacket{{"selection", 1, 4, []byte{1}}, {"actor_basic", 0, 2, []byte{0}}, odd, {"actor_detail", 0, 2, []byte{1}}})
+		if e != nil || len(before) != 1 {
+			t.Fatalf("role %d: %v", r.ID, e)
+		}
+	}
+	if len(roles) != 71 || empty != 68 || nonempty != 3 || eligible != 1 {
+		t.Fatalf("roles=%d empty=%d nonempty=%d breaker=%d", len(roles), empty, nonempty, eligible)
+	}
+	t.Logf("%d actual role odd snapshots accepted, %d empty including Breaker, %d nonempty", len(roles), empty, nonempty)
 }

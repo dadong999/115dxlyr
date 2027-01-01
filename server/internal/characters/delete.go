@@ -39,6 +39,13 @@ func (s *Store) Delete(ctx context.Context, slot uint16, name string) error {
 	if e = tx.QueryRowContext(ctx, "SELECT id FROM characters WHERE account=? AND slot=? AND name=?", "local-stage1", slot, name).Scan(&id); e != nil {
 		return e
 	}
+	locked, e := passRoleDeletionLocked567(ctx, tx, id)
+	if e != nil {
+		return e
+	}
+	if locked {
+		return ErrPassBound567
+	}
 	_, e = tx.ExecContext(ctx, "UPDATE characters SET account=?,name_key=? WHERE id=?", fmt.Sprintf("deleted:%d", id), fmt.Sprintf("deleted:%d", id), id)
 	if e != nil {
 		return e

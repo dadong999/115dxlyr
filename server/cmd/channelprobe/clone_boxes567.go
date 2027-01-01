@@ -76,18 +76,18 @@ func bindCloneBoxes567(c catalog.AvatarBoxes, t *catalog.UpgradeTicketCatalog, e
 
 // 490720446 has the same shop-only cost / account quota fields as
 // 490720369. Never charge the exchange price again when opening it.
-func openStarBox567(s *characters.Store, role characters.Role, slot uint16, count uint32, t *catalog.UpgradeTicketCatalog) (characters.Item, []characters.BoosterGranted, error) {
+func openStarBox567(s *characters.Store, role characters.Role, slot uint16, count uint32, t *catalog.UpgradeTicketCatalog, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	const id = 490720446
 	box, ok := t.StackableDef(id)
 	lo, hi, _ := characters.StackableSlotRange("[booster]")
 	cost := catalog.SectionTokens(box.Source, "[need material]")
 	limit := catalog.SectionTokens(box.Source, "[purchase limit]")
 	r := catalog.SectionTokens(box.Source, "[etc]")
-	if !ok || !t.Source.PermanentItems || box.Kind != "[booster]" || int32(role.Level) < box.MinimumLevel || slot < lo || slot > hi || count < 1 || count > 100 ||
+	if !ok || !t.Source.PermanentItems || box.Kind != "[booster]" || int32(role.Level) < box.MinimumLevel || slot < lo || slot > hi || !boosterBatchAllowed567(id, count, permits) ||
 		len(cost) != 2 || cost[0].Value != 490720303 || cost[1].Value != 40 ||
 		len(limit) != 3 || limit[0].Text != "account" || limit[1].Text != "accumulate" || limit[2].Value != 20 ||
 		len(r) != 4 || r[0].Value != 1 || r[1].Value != 490718835 || r[2].Value != 1000 || r[3].Value != 500 {
 		return characters.Item{}, nil, fmt.Errorf("invalid starlight box or exchange table")
 	}
-	return openStackableGroups(s, role, slot, count, t, box, [][]catalog.BoosterEntry{{{Template: uint32(r[1].Value), Weight: uint32(r[2].Value), Count: uint32(r[3].Value)}}})
+	return openStackableGroups(s, role, slot, count, t, box, [][]catalog.BoosterEntry{{{Template: uint32(r[1].Value), Weight: uint32(r[2].Value), Count: uint32(r[3].Value)}}}, permits...)
 }

@@ -174,38 +174,44 @@ func (m *seasonShop567) reward(e catalog.BoosterEntry) (characters.BoosterReward
 	return characters.BoosterReward{Template: e.Template, Count: e.Count, Stackable: true, SlotMin: lo, SlotMax: hi, StackLimit: item.StackLimit}, nil
 }
 
-func (m *seasonShop567) open(s *characters.Store, role characters.Role, slot uint16, id, count uint32) (characters.Item, []characters.BoosterGranted, error) {
+func (m *seasonShop567) open(s *characters.Store, role characters.Role, slot uint16, id, count uint32, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
-	if !m.hasBox(id) || slot < 65 || slot > 120 || count == 0 || count > 100 || int32(role.Level) < m.items[id].MinimumLevel {
+	if !m.hasBox(id) || slot < 65 || slot > 120 || !boosterBatchAllowed567(id, count, permits) || int32(role.Level) < m.items[id].MinimumLevel {
 		return empty, nil, fmt.Errorf("invalid season box request")
 	}
-	u := characters.BoosterUse{Role: role.ID, Origin: fmt.Sprintf("season567:%d:%d", role.ID, time.Now().UnixNano()), Slot: slot, Template: id, Count: count}
-	for n := uint32(0); n < count; n++ {
-		groups := m.boxes[id]
-		avatar := false
-		if id == seasonGrouped567 {
-			u.Material, u.MaterialCount = m.material, m.cost*count
-			group, e := rollBooster(m.rates)
-			if e != nil {
-				return empty, nil, e
+	u := characters.BoosterUse{Batch: boosterBatchPermit567(permits), Role: role.ID, Origin: fmt.Sprintf("season567:%d:%d", role.ID, time.Now().UnixNano()), Slot: slot, Template: id, Count: count}
+	for _, batchPart := range boosterBatchChunks567(count, permits) {
+		for n := uint32(0); n < batchPart; n++ {
+			groups := m.boxes[id]
+			avatar := false
+			if id == seasonGrouped567 {
+				cost := uint64(m.cost) * uint64(count)
+				if cost > uint64(^uint32(0)) {
+					return empty, nil, fmt.Errorf("booster material overflow")
+				}
+				u.Material, u.MaterialCount = m.material, uint32(cost)
+				group, e := rollBooster(m.rates)
+				if e != nil {
+					return empty, nil, e
+				}
+				groups = m.pools[group.Template : group.Template+1]
+				avatar = group.Template >= 3
 			}
-			groups = m.pools[group.Template : group.Template+1]
-			avatar = group.Template >= 3
-		}
-		for _, group := range groups {
-			entry, e := rollBooster(group)
-			if e != nil {
-				return empty, nil, e
+			for _, group := range groups {
+				entry, e := rollBooster(group)
+				if e != nil {
+					return empty, nil, e
+				}
+				if avatar {
+					u.Rewards = append(u.Rewards, characters.BoosterReward{Template: entry.Template, Count: 1, Avatar: true})
+					continue
+				}
+				reward, e := m.reward(entry)
+				if e != nil {
+					return empty, nil, e
+				}
+				u.Rewards = append(u.Rewards, reward)
 			}
-			if avatar {
-				u.Rewards = append(u.Rewards, characters.BoosterReward{Template: entry.Template, Count: 1, Avatar: true})
-				continue
-			}
-			reward, e := m.reward(entry)
-			if e != nil {
-				return empty, nil, e
-			}
-			u.Rewards = append(u.Rewards, reward)
 		}
 	}
 	return s.UseBooster(context.Background(), u)

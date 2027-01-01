@@ -58,6 +58,18 @@ func (s *Store) StoryDigestLevel(ctx context.Context, role int64) (uint32, error
 	return uint32(level), nil
 }
 
+// StoryDigestForSelection records the automatic recap preference via the same
+// native accepted-level field as an explicit C1438. It does not write the
+// separate synopsis-read set, UI guides, quest progress, or birth state.
+// For 56.7.15 the local preference suppresses automatic recaps on selection,
+// including new characters and characters whose level changes later.
+func (s *Store) StoryDigestForSelection(ctx context.Context, role int64, suppressAutomatic bool) (uint32, error) {
+	if suppressAutomatic {
+		return s.AcceptStoryDigest(ctx, role)
+	}
+	return s.StoryDigestLevel(ctx, role)
+}
+
 // AcceptStoryDigest mirrors SqliteStoryDigestStore.Accept: it records the
 // character's current level as the accepted story digest level, keeps the
 // maximum, and returns the stored level.

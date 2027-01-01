@@ -38,6 +38,7 @@ type entryInventorySyncCN struct {
 	balances      characters.MaterialBalancesCN
 	shardRole     int64
 	shards        [12]uint32
+	commonShards  uint32
 	nextShardPoll time.Time
 }
 
@@ -62,14 +63,14 @@ func (s *entryInventorySyncCN) readShardsDue(now time.Time, force bool) bool {
 	return true
 }
 
-func (s *entryInventorySyncCN) sendShards(role int64, counts [12]uint32, write func(byte, uint16, []byte) error) (bool, error) {
-	if s.shardRole == role && s.shards == counts {
+func (s *entryInventorySyncCN) sendShards(role int64, counts [12]uint32, common uint32, write func(byte, uint16, []byte) error) (bool, error) {
+	if s.shardRole == role && s.shards == counts && s.commonShards == common {
 		return false, nil
 	}
-	if err := write(0, 2836, gamewire.StarShardSnapshot567(counts)); err != nil {
+	if err := write(0, 2836, gamewire.StarShardSnapshot567(counts, common)); err != nil {
 		return false, err
 	}
-	s.shardRole, s.shards = role, counts
+	s.shardRole, s.shards, s.commonShards = role, counts, common
 	return true, nil
 }
 
@@ -355,6 +356,7 @@ func main() {
 	}
 	defer store.Close()
 	if login567 && cn567 {
+		store.EnableBlackDiamond567()
 		store.EnableSkillEnhancement567()
 	}
 	starter, e := catalog.LoadStarter(*starterPath, *sourceChecksum)
@@ -1596,6 +1598,9 @@ func main() {
 	var skyRules567 *catalog.SkyFeature567
 	var eventExchangeRules *catalog.EventExchangeRules567
 	catalogItem := func(id uint32) (catalog.Item, bool) {
+		if login567 && id == catalog.GuildCoinID && upgradeTickets != nil && upgradeTickets.GuildCoinTaskSource567() {
+			return upgradeTickets.StackableDef(id)
+		}
 		if knightShieldRules567 != nil && knightShieldRules567.Physical() {
 			if v, ok := knightShieldRules567.Items[id]; ok {
 				return v, true
@@ -1959,6 +1964,15 @@ func main() {
 		fmt.Fprintln(log, string(b))
 		log.Sync()
 		fmt.Println(string(b))
+	}
+	if login567 && upgradeTickets != nil && upgradeTickets.GuildCoinTaskSource567() {
+		n, e := store.NormalizeGuildCoinTaskPageWithReport567(context.Background(), upgradeTickets, func(role int64) {
+			event(map[string]any{"kind": "guild_coin_task_page_deferred", "role": role, "reason": "task_bag_full"})
+		})
+		if e != nil {
+			panic(e)
+		}
+		event(map[string]any{"kind": "guild_coin_task_page_normalized", "roles": n})
 	}
 	eventInventoryActive, eventInventoryErr := store.EventInventoryConfigured567(context.Background())
 	if eventInventoryErr != nil {
@@ -2378,6 +2392,7 @@ func main() {
 				var weiyangSelector567 weiyangSelection567
 				var weddingFeatureSession weddingFeatureSession567
 				var artifactSession artifactSession567
+				var teleportVisual townTeleportVisual567
 				var lastAppearanceGearChange time.Time
 				var championshipShop championshipShopSession567
 				var odysseyPurchases odysseyShopSession567
@@ -2686,6 +2701,16 @@ func main() {
 							payload, err = gamewire.ActorBasic567(payload)
 							if err != nil {
 								return err
+							}
+							if selected != nil {
+								until, derr := store.BlackDiamondUntil567(context.Background(), selected.ID)
+								if derr == nil {
+									if projected, derr := gamewire.WithBlackDiamondActor567(payload, uint16(selected.ID), until > time.Now().Unix()); derr == nil {
+										payload = projected
+									} else {
+										event(map[string]any{"kind": "black_diamond_actor_projection_skipped", "error": derr.Error()})
+									}
+								}
 							}
 							if *guildMembershipPreviewFlag && selected != nil {
 								identity, err := store.GuildActorIdentity(context.Background(), "local-stage1", selected.ID)
@@ -3282,6 +3307,7 @@ func main() {
 					}
 					return true
 				}
+				var refreshDirectSoloRewards func(string) bool
 				legionRequest := func(id uint16, body []byte) bool {
 					if selected == nil || townSession == nil || !townSession.Transient || !raids.allowTown(c.Type, townSession.Position.Town) {
 						legion = legionSession{}
@@ -3299,6 +3325,7 @@ func main() {
 					}
 					legion.server, legion.channel = byte(c.ServerID), byte(c.ChannelID)
 					var refreshQuests bool
+					var directRewardCommitted bool
 					ops := legionOps{
 						gate: func() bool {
 							scene := tutorialSession
@@ -3347,7 +3374,8 @@ func main() {
 							if tutorialSession == nil || (!tutorialSession.RaidRoomCleared && !legion.venusExpertExit(rule)) || !tutorialSession.Raid || tutorialSession.Role != role.ID {
 								return false, fmt.Errorf("unconfirmed legion clear")
 							}
-							earned, err := run.settle(now, townSession, rule.Content, rule.Limit, rule.RewardPool(solo.legionRewards[rule.Content]))
+							earned, err := run.settle(now, townSession, rule.Content, rule.Limit, rule.RewardPool(solo.legionRewards[rule.Content]), login567)
+							directRewardCommitted = login567 && err == nil && earned
 							if err == nil && questSession != nil && questSession.Role.ID == role.ID {
 								// The adventure and the quest each deduplicate by run key.
 								// A weekly reward cap does not invalidate a real clear.
@@ -3387,6 +3415,9 @@ func main() {
 					}
 					event(map[string]any{"kind": "legion_handled", "command": id, "role": role.ID, "content": legion.content, "phase": legion.view.Phase, "step": legion.step, "retries": legion.view.Retries, "waiting_retry": legion.retryPending, "paid": legion.paid, "packets": len(packets)})
 					if !sendRaid(packets) {
+						return false
+					}
+					if directRewardCommitted && refreshDirectSoloRewards != nil && !refreshDirectSoloRewards("legion_settlement") {
 						return false
 					}
 					if refreshQuests {
@@ -3833,18 +3864,53 @@ func main() {
 					if !login567 || selected == nil || !entryInventory.readShardsDue(time.Now(), reason != "town_poll") {
 						return true
 					}
-					counts, err := store.StarShardCounts567(context.Background(), selected.ID)
+					counts, common, err := store.StarShardSnapshotCounts567(context.Background(), selected.ID)
 					if err != nil {
 						event(map[string]any{"kind": "star_shard_sync_error", "error": err.Error()})
 						return true
 					}
-					sent, err := entryInventory.sendShards(selected.ID, counts, send)
+					sent, err := entryInventory.sendShards(selected.ID, counts, common, send)
 					if err != nil {
 						return false
 					}
 					if sent {
-						event(map[string]any{"kind": "star_shard_sync_567", "role": selected.ID, "reason": reason, "counts": counts})
+						event(map[string]any{"kind": "star_shard_sync_567", "role": selected.ID, "reason": reason, "counts": counts, "common": common})
 					}
+					return true
+				}
+				refreshDirectSoloRewards = func(reason string) bool {
+					if !login567 || selected == nil {
+						return true
+					}
+					items, e := store.Items(context.Background(), selected.ID)
+					if e != nil {
+						return false
+					}
+					gold, e := store.Gold(context.Background(), selected.ID)
+					if e != nil {
+						return false
+					}
+					if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+						return false
+					}
+					if e = refreshMaterials(); e != nil {
+						return false
+					}
+					if eventInventoryActive {
+						rows, rev, e := store.EventAccountInventory567(context.Background(), selected.ID)
+						if e != nil {
+							return false
+						}
+						b, e := eventInventorySnapshot567(rows)
+						if e != nil || send(0, 13, b) != nil {
+							return false
+						}
+						eventInvRole, eventInvRevision = selected.ID, rev
+					}
+					if !syncStarShards567(reason) {
+						return false
+					}
+					event(map[string]any{"kind": "solo_direct_reward_refreshed", "role": selected.ID, "reason": reason})
 					return true
 				}
 				adventureNotify := func(reason string) bool {
@@ -3993,6 +4059,11 @@ func main() {
 					payload, e := encodeRoster(rows, unlocks)
 					if e != nil {
 						return e
+					}
+					if login567 {
+						if e = syncUnboundCharacterPass567(store, activities.passes567, send, event); e != nil {
+							return e
+						}
 					}
 					if e = send(0, 2, payload); e != nil {
 						return e
@@ -4151,7 +4222,7 @@ func main() {
 						event(map[string]any{"kind": "skill_layout_restore_error", "error": err.Error()})
 						return false
 					}
-					storyDigestLevel, err := store.StoryDigestLevel(context.Background(), r.ID)
+					storyDigestLevel, err := store.StoryDigestForSelection(context.Background(), r.ID, login567)
 					if err != nil {
 						event(map[string]any{"kind": "story_digest_restore_error", "error": err.Error()})
 						return false
@@ -4264,6 +4335,13 @@ func main() {
 					if eventExchangeRules != nil || skyRules567 != nil {
 						if e := store.PrepareEventAccountInventory567(context.Background(), r.ID); e != nil {
 							event(map[string]any{"kind": "event_inventory_restore_error", "error": e.Error()})
+							return false
+						}
+					}
+					// Migrate role-bound star shards before the initial inventory snapshot.
+					if login567 {
+						if _, e := store.StarShardCounts567(context.Background(), r.ID); e != nil {
+							event(map[string]any{"kind": "star_shard_initial_migration_error", "error": e.Error()})
 							return false
 						}
 					}
@@ -4817,6 +4895,11 @@ func main() {
 							if err := restoreHotkeysForVersionCN(context.Background(), store, r.ID, send, login567); err != nil {
 								event(map[string]any{"kind": "hotkeys_restore_error", "role": r.ID, "error": err.Error()})
 							}
+							if login567 {
+								if err := restoreQuickAuto567(context.Background(), store, r.ID, send); err != nil {
+									event(map[string]any{"kind": "quick_auto_restore_error", "role": r.ID, "error": err.Error()})
+								}
+							}
 							keyboardSent = true
 						}
 						if p.Kind == 0 && p.ID == 124 {
@@ -4897,6 +4980,11 @@ func main() {
 					if cn56 && !keyboardSent && *entryLimit == 0 {
 						if err := restoreHotkeysForVersionCN(context.Background(), store, r.ID, send, login567); err != nil {
 							event(map[string]any{"kind": "hotkeys_restore_error", "role": r.ID, "error": err.Error()})
+						}
+						if login567 {
+							if err := restoreQuickAuto567(context.Background(), store, r.ID, send); err != nil {
+								event(map[string]any{"kind": "quick_auto_restore_error", "role": r.ID, "error": err.Error()})
+							}
 						}
 					}
 					if !sendSelectionArmoryThenGuide567(func() bool {
@@ -5082,6 +5170,9 @@ func main() {
 							event(map[string]any{"kind": "active_events_108_send_error", "error": sendErr.Error()})
 						} else {
 							event(map[string]any{"kind": "active_events_108_sent", "ids": openEvents, "count": len(openEvents), "plain_bytes": len(payload108)})
+							if cn567 && syncUnboundCharacterPass567(store, activities.passes567, send, event) != nil {
+								return false
+							}
 							if c.Type == 22 && cloister.Current(time.Now()) != nil {
 								p, err := cloisterProfilePacket(cloister, store, r.ID, time.Now(), nil)
 								if err != nil {
@@ -5345,6 +5436,8 @@ func main() {
 						event(map[string]any{"kind": "dungeon_return_rejected", "role": selected.ID, "error": returnErr.Error()})
 						return true
 					}
+					settledTrialExit := login567 && wasTrial && reason == "destiny3_settled_exit567"
+					returnPackets = destiny3ReturnPackets567(returnPackets, settledTrialExit)
 					if wasArbitrator {
 						_ = store.AbandonArbitrator567(context.Background(), selected.ID, tutorialSession.Run)
 						n, err := store.RecoverArbitrator567(context.Background(), selected.ID)
@@ -5451,7 +5544,7 @@ func main() {
 							}
 						}
 					}
-					if wasTrial && !refreshDestiny3Actor(store, selected.ID, "destiny3_combat_restored", refreshActorDetail, event) {
+					if wasTrial && !settledTrialExit && !refreshDestiny3Actor(store, selected.ID, "destiny3_combat_restored", refreshActorDetail, event) {
 						return false
 					}
 					if wasTrial && !destiny3Config.syncGrowth(store, selected.ID, time.Now(), send, event) {
@@ -5466,7 +5559,13 @@ func main() {
 					}
 					// The C# return batch restores the selected skin only after the
 					// entire return finishes, never while its dungeon is active.
-					if login567 && !reapplyWeaponSkin567("after_normal_return") {
+					if settledTrialExit {
+						// C35/C2423 can still deliver the pending refresh when the native
+						// result scene is ready; do not asynchronously rebuild it.
+						wornFallbackAt = time.Time{}
+						event(map[string]any{"kind": "destiny3_settled_exit567_ready_pending", "role": selected.ID})
+					}
+					if login567 && !settledTrialExit && !reapplyWeaponSkin567("after_normal_return") {
 						return false
 					}
 					event(map[string]any{"kind": "dungeon_return_to_town", "role": selected.ID, "dead": wasDead, "reason": reason, "position": townSession.Position})
@@ -5737,7 +5836,7 @@ func main() {
 						id := raid.rule.Raid
 						difficulty := raid.roster.Request.Difficulty()
 						raidKey := run.key
-						next, packets, err := run.advance(time.Now(), &raid, townSession, tutorialSession, solo.raidPool(raid.roster))
+						next, packets, err := run.advance(time.Now(), &raid, townSession, tutorialSession, solo.raidPool(raid.roster), login567)
 						if err != nil {
 							event(map[string]any{"kind": "raid_advance_error", "difficulty": difficulty, "role": selected.ID, "raid": id, "error": err.Error()})
 							run.nextAt = time.Now().Add(5 * time.Second)
@@ -5766,7 +5865,7 @@ func main() {
 							installRaidScene(next)
 							event(map[string]any{"kind": "raid_advanced", "difficulty": difficulty, "role": selected.ID, "raid": id, "stage": run.stage, "dungeon": next.Dungeon.ID, "map": next.Room.ID})
 						}
-						if !sendRaid(packets) || next == nil && !raid.atCamp && !sendCNAlarm() {
+						if !sendRaid(packets) || next == nil && !raid.atCamp && ((refreshDirectSoloRewards != nil && !refreshDirectSoloRewards("raid_settlement")) || !sendCNAlarm()) {
 							return
 						}
 						continue
@@ -6632,6 +6731,15 @@ func main() {
 						}
 						continue
 					}
+					if login567 && selected != nil && frame.Kind == 1 && frame.ID == 27 && upgradeTickets != nil {
+						handled, ok := handleEpicPrimerJar567(store, *selected, plain, fmt.Sprintf("%s:%d", base, binary.LittleEndian.Uint16(frame.Raw[11:])), medicineTown(), upgradeTickets, send, event)
+						if !ok {
+							return
+						}
+						if handled {
+							continue
+						}
+					}
 					if season567 != nil && season567.devil != nil && selected != nil && frame.Kind == 1 {
 						switch {
 						case frame.ID == 64 && len(plain) >= 11 && store.DevilProduct(binary.LittleEndian.Uint32(plain[7:])):
@@ -6747,6 +6855,14 @@ func main() {
 							return
 						}
 						continue
+					}
+					if login567 && logged && activities != nil && frame.Kind == 1 && frame.ID == 681 {
+						if handled, e := handleNativePassBind567(store, activities.passes567, plain, selected == nil, send, event); handled {
+							if e != nil {
+								return
+							}
+							continue
+						}
 					}
 					if activities != nil && frame.Kind == 1 && (frame.ID == 680 || frame.ID == 681) && len(plain) >= 4 {
 						id := binary.LittleEndian.Uint32(plain)
@@ -6882,6 +6998,14 @@ func main() {
 							return
 						}
 						event(map[string]any{"kind": "exit_briefing_empty", "scope": "no supported optional content summary; exit confirmation unlocked"})
+						continue
+					}
+					if login567 && selected != nil && logged && frame.Kind == 1 && frame.ID == 2377 && len(plain) >= 3 && gamewire.IsQuickAutoOptions567(plain[1], plain[2]) {
+						if err := saveQuickAuto567(context.Background(), store, selected.ID, plain, send); err != nil {
+							event(map[string]any{"kind": "quick_auto_save_error", "role": selected.ID, "scope": plain[1], "group": plain[2], "error": err.Error()})
+						} else {
+							event(map[string]any{"kind": "quick_auto_saved", "role": selected.ID, "scope": plain[1], "group": plain[2]})
+						}
 						continue
 					}
 					if login567 && selected != nil && logged && frame.Kind == 1 && frame.ID == 2377 && len(plain) >= 3 && plain[1] == 0 && gamewire.CharacterSettingCapacityCN(plain[2]) != 0 {
@@ -7262,7 +7386,11 @@ func main() {
 								}
 								continue
 							case 72:
-								if len(plain) >= 2 && len(plain) <= 16 && (send(1, 72, []byte{1, plain[0], plain[1]}) != nil || !returnNormal("destiny3_exit")) {
+								reason := "destiny3_exit"
+								if destiny3SettledExit567(login567, activeTrial, tutorialSession, selected.ID, plain) {
+									reason = "destiny3_settled_exit567"
+								}
+								if len(plain) >= 2 && len(plain) <= 16 && (send(1, 72, []byte{1, plain[0], plain[1]}) != nil || !returnNormal(reason)) {
 									return
 								}
 								continue
@@ -7868,6 +7996,23 @@ func main() {
 							}
 						}
 					}
+					if login567 && selected != nil && frame.Kind == 1 && frame.ID == 2262 {
+						pp, err := teleportVisual.depart(store, decorationSkinCatalog, selected.ID, townSession, plain, medicineTown(), time.Now())
+						if err != nil {
+							event(map[string]any{"kind": "town_teleport_depart_rejected", "role": selected.ID, "error": err.Error()})
+							if send(1, frame.ID, characters.Refusal()) != nil {
+								return
+							}
+						} else {
+							for _, p := range pp {
+								if send(p.Kind, p.ID, p.Body) != nil {
+									return
+								}
+								event(map[string]any{"kind": p.Name, "role": selected.ID, "position": townSession.Position})
+							}
+						}
+						continue
+					}
 					if selected != nil && townSession != nil && (frame.ID == 35 || frame.ID == 36) && (tutorialSession == nil || !tutorialSession.Active) {
 						if landingPending && frame.ID == 36 {
 							r, err := gamewire.DecodeAreaChange(plain)
@@ -8011,6 +8156,19 @@ func main() {
 								return
 							}
 							event(map[string]any{"kind": p.Name, "command": p.ID, "position": townSession.Position})
+						}
+						if login567 && frame.Kind == 1 && frame.ID == 36 {
+							pp, e := teleportVisual.arrive(store, decorationSkinCatalog, selected.ID, townSession, priorTown, priorArea, plain, packets)
+							if e != nil {
+								event(map[string]any{"kind": "town_teleport_visual_error", "role": selected.ID, "error": e.Error()})
+							} else {
+								for _, p := range pp {
+									if send(p.Kind, p.ID, p.Body) != nil {
+										return
+									}
+									event(map[string]any{"kind": p.Name, "role": selected.ID, "position": townSession.Position})
+								}
+							}
 						}
 						if login567 && frame.Kind == 1 && frame.ID == 35 && townSession.Transient && !normalGate && !landingPending && nextDungeon == nil && (tutorialSession == nil || !tutorialSession.Active) {
 							weaponSkinLobby.confirmPosition(raids, c.Type, selected.ID, townSession)
@@ -10291,6 +10449,35 @@ func main() {
 							continue
 						}
 					}
+					if login567 && selected != nil && frame.Kind == 1 && frame.ID == 44 && upgradeTickets != nil {
+						if rule, ok := finiteRecoveryCandidate567(plain, upgradeTickets.StackableDef); ok {
+							key := fmt.Sprintf("finite-recovery:%s:%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13]))
+							dungeon := tutorialSession != nil && tutorialSession.Active
+							allowed := medicineTown() || dungeon && tutorialSession.Loaded && !tutorialSession.PlayerDead()
+							var nightmareUse []characters.NightmareRecoveryUse
+							if dungeon && tutorialSession.NightmareRecovery != nil {
+								u := *tutorialSession.NightmareRecovery
+								u.Unknown = false
+								u.Receipt = key
+								nightmareUse = append(nightmareUse, u)
+							}
+							packets, e := nativeRecoveryPackets567(store, selected.ID, plain, rule, key, allowed, time.Now(), nightmareUse...)
+							if e != nil {
+								event(map[string]any{"kind": "native_finite_recovery_rejected", "role": selected.ID, "template": rule.Template, "space": plain[2], "error": e.Error()})
+								if !rejectItem(44, shopMedicineRefusal44(plain), medicineRefusal(e)) {
+									return
+								}
+							} else {
+								for _, pkt := range packets {
+									if send(pkt.Kind, pkt.ID, pkt.Body) != nil {
+										return
+									}
+									event(map[string]any{"kind": pkt.Name, "role": selected.ID, "template": rule.Template, "space": plain[2], "bytes": len(pkt.Body)})
+								}
+							}
+							continue
+						}
+					}
 					if selected != nil && frame.Kind == 1 && (frame.ID == 507 || frame.ID == 44) {
 						var template uint32
 						if frame.ID == 44 && len(plain) == 16 && plain[2] == 0 && plain[15] == 0 {
@@ -10828,7 +11015,13 @@ func main() {
 								resp = outcome.Response
 							}
 						}
-						event(map[string]any{"kind": "progress_upgrade567", "op": frame.ID, "success": resp[0] == 1, "quality": outcome.Quality, "replayed": outcome.Replayed})
+						progressError := ""
+						if err != nil {
+							progressError = err.Error()
+						} else if resp[0] != 1 {
+							progressError = "operation not eligible in current context"
+						}
+						event(map[string]any{"kind": "progress_upgrade567", "op": frame.ID, "success": resp[0] == 1, "quality": outcome.Quality, "replayed": outcome.Replayed, "error": progressError})
 						if send(1, frame.ID, resp) != nil {
 							return
 						}
@@ -10839,6 +11032,10 @@ func main() {
 								if send(0, 13, gamewire.MainInventorySnapshot(latest, gold)) != nil {
 									return
 								}
+							}
+							if materialErr := refreshMaterials(); materialErr != nil {
+								event(map[string]any{"kind": "progress_shared_refresh_error", "error": materialErr.Error()})
+								return
 							}
 							if e == nil && req.Space == 3 {
 								if !refreshActorDetail("progress_upgrade567", latest, selected.ID, true) || !refreshWorn("progress_upgrade567", map[string]any{"command": frame.ID}) || !sendArmory(selected.ID, latest) {
@@ -11223,7 +11420,27 @@ func main() {
 							if send(1, frame.ID, response) != nil {
 								return
 							}
+							if frame.ID == 2259 {
+								if notice, buildErr := gamewire.AwakeningFailureNotice567(awakenFailureNotice567(err)); buildErr == nil && send(0, 488, notice) != nil {
+									return
+								}
+							}
 							continue
+						}
+						var awakeReq gamewire.AwakenRequest567
+						if frame.ID == 2259 {
+							// Native success path: refresh the actual committed
+							// target before S2259, never the stale request row.
+							awakeReq, _ = gamewire.DecodeAwaken567(plain)
+							if current, e := store.Items(context.Background(), selected.ID); e == nil {
+								if item, ok := findSlotItem(current, awakeReq.Space, awakeReq.Slot); ok && item.ID > 0 && item.Template == awakeReq.Result {
+									for _, row := range spaceRowsFor([]characters.Item{item}, awakeReq.Space) {
+										if send(0, 14, gamewire.SpaceItemUpdate(awakeReq.Space, []gamewire.SpaceRow{row})) != nil {
+											return
+										}
+									}
+								}
+							}
 						}
 						if send(1, frame.ID, outcome.Response) != nil {
 							return
@@ -11241,15 +11458,35 @@ func main() {
 							return
 						}
 						if frame.ID == 2259 {
-							rows, _, err := store.SharedMaterialRows(context.Background(), selected.ID)
-							if err != nil {
-								event(map[string]any{"kind": "equipment_awaken_shared_refresh_error", "role": selected.ID, "error": err.Error()})
-							} else if len(rows) != 0 {
-								payload, err := gamewire.SharedMaterialSnapshot(rows)
-								if err == nil && send(0, 13, payload) != nil {
+							if materialErr := refreshMaterials(); materialErr != nil {
+								event(map[string]any{"kind": "equipment_awaken_shared_refresh_error", "error": materialErr.Error()})
+								return
+							}
+							if eventInventoryActive {
+								rows, rev, eventErr := store.EventAccountInventory567(context.Background(), selected.ID)
+								if eventErr != nil {
+									event(map[string]any{"kind": "equipment_awaken_event_refresh_error", "error": eventErr.Error()})
+									return
+								}
+								payload, eventErr := eventInventorySnapshot567(rows)
+								if eventErr != nil || send(0, 13, payload) != nil {
+									return
+								}
+								eventInvRole, eventInvRevision = selected.ID, rev
+							}
+							if awakeReq.Space == 3 {
+								if !refreshWorn("equipment_awaken567", map[string]any{"command": frame.ID}) {
+									return
+								}
+							} else if oathRules != nil {
+								if !sendOath(selected.ID, nil) {
 									return
 								}
 							}
+							if !sendArmory(selected.ID, latest) {
+								return
+							}
+							continue
 						}
 
 						xp, err := store.TotalExperience(context.Background(), selected.ID)
@@ -11784,14 +12021,29 @@ func main() {
 						var box characters.Item
 						var granted []characters.BoosterGranted
 						slot, batch, err := gamewire.DecodeWeightedBooster(plain)
+						if login567 && len(plain) == 8 {
+							slot, batch, err = gamewire.DecodeWeightedBooster567(plain)
+						}
+						var permits []characters.BoosterBatch567
+						var replayed bool
+						var held uint32
 						selection := len(plain) > 8
+						requestKey := fmt.Sprintf("%s-c160-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13]))
 						if selection && len(plain) >= 8 {
 							slot = binary.LittleEndian.Uint16(plain)
 							batch = 1
 							err = nil
 						}
 						var template uint32
-						if err == nil {
+						if login567 && !selection && err == nil {
+							// Same authenticated connection and frame sequence replay must
+							// be resolved before the consumed source slot is looked up.
+							box, granted, replayed, err = store.BoosterReplay567(context.Background(), selected.ID, requestKey, slot, batch)
+							if replayed {
+								template = box.Template
+							}
+						}
+						if err == nil && !replayed {
 							items, listErr := store.Items(context.Background(), selected.ID)
 							if listErr != nil {
 								err = listErr
@@ -11799,11 +12051,43 @@ func main() {
 								for _, row := range items {
 									if row.Space == 0 && row.Slot == slot {
 										template = row.Template
+										held = row.Quantity
 									}
 								}
 								if template == 0 {
 									err = fmt.Errorf("slot %d holds no stored item", slot)
 								}
+							}
+						}
+						if login567 && !selection && !replayed && err == nil {
+							if batch > 1 && held < batch {
+								err = fmt.Errorf("empty booster stack")
+							} else if upgradeTickets != nil {
+								def, known := upgradeTickets.StackableDef(template)
+								if !known {
+									if batch > 1 {
+										err = fmt.Errorf("booster batch source unavailable")
+									}
+								} else {
+									limit, limitErr := catalog.BoosterBatchLimit567(def)
+									if limitErr != nil {
+										if batch > 1 {
+											err = limitErr
+										}
+									} else if limit == 1 && batch != 1 {
+										err = fmt.Errorf("booster opens one at a time by source")
+									} else {
+										p := characters.BoosterBatch567{Template: template, Total: batch, Limit: limit, Key: requestKey}
+										if !p.ValidFor(template, batch) {
+											err = fmt.Errorf("invalid native booster batch permit")
+										} else {
+											permits = []characters.BoosterBatch567{p}
+											event(map[string]any{"kind": "booster_batch_plan_567", "role": selected.ID, "template": template, "requested": batch, "source_limit": limit, "chunks": p.Chunks()})
+										}
+									}
+								}
+							} else if batch > 1 {
+								err = fmt.Errorf("booster batch source unavailable")
 							}
 						}
 						row, known := shops.ItemByTemplate(template)
@@ -11813,7 +12097,7 @@ func main() {
 						if err == nil && (questSession == nil || questSession.Role.ID != selected.ID) {
 							err = fmt.Errorf("box requires an active role")
 						}
-						if err == nil {
+						if err == nil && !replayed {
 							def, ok := catalogItem(template)
 							// Some inventory indexes keep only a summary. Multi-choice
 							// dispatch requires the original category and reward rows.
@@ -11832,7 +12116,7 @@ func main() {
 								if selection || !medicineTown() {
 									err = fmt.Errorf("sky box needs town")
 								} else {
-									box, granted, err = store.SkyOpenRewardBox567(context.Background(), selected.ID, skyRules567, slot, batch, fmt.Sprintf("%s-sky-box-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13])))
+									box, granted, err = store.SkyOpenRewardBox567(context.Background(), selected.ID, skyRules567, slot, batch, fmt.Sprintf("%s-sky-box-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13])), permits...)
 								}
 							} else if login567 && template == 10429026 {
 								if engravedRules567 == nil || !medicineTown() || !selection {
@@ -11844,29 +12128,35 @@ func main() {
 								if !medicineTown() || !eventExchangeRules.Ready(template) {
 									err = fmt.Errorf("event box requires town and validated contents")
 								} else {
-									box, granted, err = openEventExchangeBoxWire567(store, questSession.Role, eventExchangeRules, template, plain, fmt.Sprintf("%s-event-box-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13])))
+									box, granted, err = openEventExchangeBoxWire567(store, questSession.Role, eventExchangeRules, template, plain, fmt.Sprintf("%s-event-box-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13])), permits...)
 								}
 							} else if eventExchangeRules != nil && eventExchangeRules.IsProduct(template) {
 								err = fmt.Errorf("item requires its native action")
+							} else if login567 && template == catalog.DelezieMaterialBox567 {
+								if selection || !medicineTown() {
+									err = fmt.Errorf("Delezie material box requires town")
+								} else {
+									box, granted, err = store.OpenDelezieMaterialBox567(context.Background(), selected.ID, upgradeTickets, slot, batch, fmt.Sprintf("%s-%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13])), permits...)
+								}
 							} else if login567 && odysseyBox(template) {
-								box, granted, err = openOdysseyBox(store, questSession.Role, template, plain, upgradeTickets, pvfEquipment, medicineTown())
+								box, granted, err = openOdysseyBox(store, questSession.Role, template, plain, upgradeTickets, pvfEquipment, medicineTown(), permits...)
 							} else if orderLoot != nil && orderLoot.OmenCoupon(template) {
 								if selection || !medicineTown() {
 									err = fmt.Errorf("omen coupon requires town")
 								} else {
-									box, granted, err = openOrderOmenCoupon(orderLoot, store, selected.ID, slot, template, batch, catalogItem)
+									box, granted, err = openOrderOmenCoupon(orderLoot, store, selected.ID, slot, template, batch, catalogItem, permits...)
 								}
 							} else if worldBossRules != nil && worldBossRules.IsPrizeBox(template) {
 								if selection || !medicineTown() {
 									err = fmt.Errorf("world boss prize requires town")
 								} else {
-									box, granted, err = openWorldBossPrize(worldBossRules, store, selected.ID, slot, template, batch)
+									box, granted, err = openWorldBossPrize(worldBossRules, store, selected.ID, slot, template, batch, permits...)
 								}
 							} else if passBoosters.hasBox(template) {
 								if selection || !medicineTown() {
 									err = fmt.Errorf("pass box requires town")
 								} else {
-									box, granted, err = passBoosters.open(store, questSession.Role, slot, template, batch)
+									box, granted, err = passBoosters.open(store, questSession.Role, slot, template, batch, permits...)
 								}
 							} else if season567.hasSelection(template) {
 								if !medicineTown() || !selection {
@@ -11878,7 +12168,7 @@ func main() {
 								if !medicineTown() || selection {
 									err = fmt.Errorf("season box requires town")
 								} else {
-									box, granted, err = season567.open(store, questSession.Role, slot, template, batch)
+									box, granted, err = season567.open(store, questSession.Role, slot, template, batch, permits...)
 								}
 							} else if cn567 && (cloneBoxes567[template] != nil || template == 490720446) {
 								if !medicineTown() || selection != (cloneBoxes567[template] != nil) {
@@ -11886,13 +12176,13 @@ func main() {
 								} else if selection {
 									box, granted, err = openAvatarBox(store, questSession.Role, template, plain, avatarBoxes)
 								} else {
-									box, granted, err = openStarBox567(store, questSession.Role, slot, batch, upgradeTickets)
+									box, granted, err = openStarBox567(store, questSession.Role, slot, batch, upgradeTickets, permits...)
 								}
 							} else if historyBoosters[template] != nil {
 								if selection || !medicineTown() {
 									err = fmt.Errorf("historical booster requires town")
 								} else {
-									box, granted, err = historyBoosters.open(store, questSession.Role, slot, template, batch, raid.roster.Key != 0)
+									box, granted, err = historyBoosters.open(store, questSession.Role, slot, template, batch, raid.roster.Key != 0, permits...)
 								}
 							} else if historyChoices != nil && historyChoices.items[template].ID != 0 && template != 0 {
 								if !selection || !medicineTown() {
@@ -11931,7 +12221,7 @@ func main() {
 								if townSession == nil || normalGate || selectorReturnPending || landingPending || nextDungeon != nil || len(deferredBirth) != 0 || tutorialSession != nil && tutorialSession.Active {
 									err = fmt.Errorf("activity box requires town")
 								} else {
-									box, granted, err = openActivityBox(store, questSession.Role, slot, batch, activities.boxes[template], upgradeTickets)
+									box, granted, err = openActivityBox(store, questSession.Role, slot, batch, activities.boxes[template], upgradeTickets, permits...)
 								}
 							} else if !selection && permanentItems && storeBooster(template) {
 								dungeon := tutorialSession != nil && tutorialSession.Active
@@ -11939,7 +12229,7 @@ func main() {
 									!dungeon && (townSession == nil || normalGate || selectorReturnPending || landingPending || nextDungeon != nil || len(deferredBirth) != 0) {
 									err = fmt.Errorf("selection requires permanent items and town inventory")
 								} else {
-									box, granted, err = openStoreBooster(store, questSession.Role, slot, template, batch, upgradeTickets)
+									box, granted, err = openStoreBooster(store, questSession.Role, slot, template, batch, upgradeTickets, permits...)
 								}
 							} else if !known && !selection {
 								err = fmt.Errorf("item %d is absent from the catalog", template)
@@ -11948,7 +12238,7 @@ func main() {
 							} else if int32(questSession.Role.Level) < row.MinimumLevel {
 								err = fmt.Errorf("box minimum level not reached")
 							} else {
-								box, granted, err = openBoosterBatch(store, selected.ID, slot, template, row, catalogItem, batch)
+								box, granted, err = openBoosterBatch(store, selected.ID, slot, template, row, catalogItem, batch, permits...)
 							}
 						}
 						if err != nil {
@@ -11971,7 +12261,16 @@ func main() {
 						}
 						// 应答里的"使用物"(模板号 + 格号)必须是刚被消耗的那个箱子:
 						// 客户端拿它跟自己记着的开箱目标比对,对不上就跳过清格与刷新。
-						if send(1, 160, gamewire.UsedBooster(slot, template, granted)) != nil {
+						displayGrants := granted
+						if login567 && !selection && batch > 1 {
+							var displayErr error
+							displayGrants, displayErr = aggregateBoosterDisplay567(granted)
+							if displayErr != nil {
+								event(map[string]any{"kind": "booster_result_projection_error", "role": selected.ID, "error": displayErr.Error()})
+								return
+							}
+						}
+						if send(1, 160, gamewire.UsedBooster(slot, template, displayGrants)) != nil {
 							return
 						}
 						items, itemErr := store.Items(context.Background(), selected.ID)
@@ -11990,6 +12289,22 @@ func main() {
 						gold, _ := store.Gold(context.Background(), selected.ID)
 						if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
 							return
+						}
+						if login567 {
+							if err := refreshMaterials(); err != nil {
+								return
+							}
+							if eventInventoryActive {
+								rows, rev, eventErr := store.EventAccountInventory567(context.Background(), selected.ID)
+								if eventErr != nil {
+									return
+								}
+								payload, eventErr := eventInventorySnapshot567(rows)
+								if eventErr != nil || send(0, 13, payload) != nil {
+									return
+								}
+								eventInvRole, eventInvRevision = selected.ID, rev
+							}
 						}
 						if store.DevilItem(template) && !devil.refresh(selected.ID, true) {
 							return
@@ -12020,11 +12335,14 @@ func main() {
 						if grantedContract(store, granted) && sendShopContracts(store, selected.ID, send) != nil {
 							return
 						}
-						rewards := make([]map[string]any, 0, len(granted))
-						for _, r := range granted {
+						rewards := make([]map[string]any, 0, len(displayGrants))
+						for _, r := range displayGrants {
 							rewards = append(rewards, map[string]any{"template": r.Template, "count": r.Count, "slot": r.Slot})
 						}
-						event(map[string]any{"kind": "booster_used", "role": selected.ID, "slot": slot, "template": template, "rewards": rewards, "remaining": box.Quantity})
+						event(map[string]any{"kind": "booster_used", "role": selected.ID, "slot": slot, "template": template, "rewards": rewards, "remaining": box.Quantity, "requested": batch, "replayed": replayed})
+						if login567 && !syncStarShards567("booster_committed") {
+							return
+						}
 						continue
 					}
 					if selected != nil && townSession != nil && frame.ID == 862 && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active) {
@@ -12869,6 +13187,9 @@ func main() {
 							} else {
 								product = row
 								quote, err = quoteShopProduct(product, purchase.Items[0].Quantity)
+								if err == nil && login567 && !catalog.CharacterPassTicketAllowed567(product.ItemID, selected.Profession, selected.Growth, selected.Level) {
+									err = characters.ErrPassRole567
+								}
 								if err == nil && cn56 {
 									err = medicines.checkPurchase(product.ItemID)
 									if err == nil {
@@ -13129,6 +13450,65 @@ func main() {
 							if notice, err := gamewire.SystemNotice(uint16(selected.ID), armoryCreateNotice(changeErr)); err == nil && send(0, 12, notice) != nil {
 								return
 							}
+						}
+						continue
+					}
+					if login567 && selected != nil && frame.Kind == 1 && len(frame.Raw) >= 13 && frame.ID == 2381 {
+						key := fmt.Sprintf("primer:%s:%d", base, binary.LittleEndian.Uint16(frame.Raw[11:13]))
+						ready := medicineTown() && !normalGate && !selectorReturnPending && !landingPending && nextDungeon == nil && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active)
+						response, changeErr := armory.changePrimer567(store, *selected, key, plain, oathSeason, ready, *soleUseVault567)
+						if changeErr != nil {
+							packets, syncErr := primerTitleCompletion567(plain, nil, pvfEquipment, selected.Level, response)
+							if syncErr != nil || !sendRaid(packets) {
+								return
+							}
+							event(map[string]any{"kind": "armory_primer_transform_rejected", "role": selected.ID, "error": changeErr.Error()})
+							if msg, err := gamewire.AwakeningFailureNotice567("誓约/星蕴石变换失败，未扣除材料。"); err == nil && send(0, 488, msg) != nil {
+								return
+							}
+							continue
+						}
+						latest, err := store.Items(context.Background(), selected.ID)
+						if err != nil {
+							return
+						}
+						// Match the current native C2259 ordering: update precise actual
+						// equipped rows before acknowledging the completed exchange.
+						// The existing full refresh, materials and journal still follow.
+						titlePackets, syncErr := primerTitleCompletion567(plain, latest, pvfEquipment, selected.Level, response)
+						if syncErr != nil {
+							event(map[string]any{"kind": "armory_primer_title_sync_error", "role": selected.ID, "error": syncErr.Error()})
+							// A committed transaction remains successful even if the
+							// narrow projection cannot be built.
+							if send(1, frame.ID, response) != nil {
+								return
+							}
+						} else {
+							if !sendRaid(titlePackets) {
+								return
+							}
+							event(map[string]any{"kind": "armory_primer_title_rows_before_ack", "role": selected.ID, "count": len(titlePackets) - 1})
+						}
+						if !refreshWorn("armory_primer_transform_saved", map[string]any{"command": frame.ID}) || !sendArmory(selected.ID, latest) {
+							return
+						}
+						if err := refreshMaterials(); err != nil {
+							return
+						}
+						if eventInventoryActive {
+							rows, rev, eventErr := store.EventAccountInventory567(context.Background(), selected.ID)
+							if eventErr != nil {
+								return
+							}
+							payload, eventErr := eventInventorySnapshot567(rows)
+							if eventErr != nil || send(0, 13, payload) != nil {
+								return
+							}
+							eventInvRole, eventInvRevision = selected.ID, rev
+						}
+						event(map[string]any{"kind": "armory_primer_transform_committed", "role": selected.ID})
+						if notice, err := gamewire.AwakeningFailureNotice567("誓约/星蕴石变换完成。"); err == nil && send(0, 488, notice) != nil {
+							return
 						}
 						continue
 					}

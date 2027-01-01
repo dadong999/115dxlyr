@@ -134,9 +134,9 @@ func (m *passBoosters567) hasBox(id uint32) bool { return m != nil && len(m.boxe
 func (m *passBoosters567) isCreature(id uint32) bool {
 	return m.hasBox(id) && m.boxes[id].rewards[0].CreatureKind != ""
 }
-func (m *passBoosters567) open(s *characters.Store, role characters.Role, slot uint16, id, count uint32) (characters.Item, []characters.BoosterGranted, error) {
+func (m *passBoosters567) open(s *characters.Store, role characters.Role, slot uint16, id, count uint32, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
-	if !m.hasBox(id) || slot < 65 || slot > 120 || count < 1 || count > 100 {
+	if !m.hasBox(id) || slot < 65 || slot > 120 || !boosterBatchAllowed567(id, count, permits) {
 		return empty, nil, fmt.Errorf("invalid pass booster request")
 	}
 	box := m.boxes[id]
@@ -150,14 +150,20 @@ func (m *passBoosters567) open(s *characters.Store, role characters.Role, slot u
 			}
 		}
 	}
-	u := characters.BoosterUse{Role: role.ID, Slot: slot, Template: id, Count: count, Origin: fmt.Sprintf("pass567:%d:%d", role.ID, time.Now().UnixNano())}
-	for _, r := range box.rewards {
-		if r.Stackable {
-			r.Count *= count
-			u.Rewards = append(u.Rewards, r)
-		} else {
-			for range count {
+	u := characters.BoosterUse{Batch: boosterBatchPermit567(permits), Role: role.ID, Slot: slot, Template: id, Count: count, Origin: fmt.Sprintf("pass567:%d:%d", role.ID, time.Now().UnixNano())}
+	for _, part := range boosterBatchChunks567(count, permits) {
+		for _, r := range box.rewards {
+			if r.Stackable {
+				n := uint64(r.Count) * uint64(part)
+				if n > uint64(^uint32(0)) {
+					return empty, nil, fmt.Errorf("booster reward overflow")
+				}
+				r.Count = uint32(n)
 				u.Rewards = append(u.Rewards, r)
+			} else {
+				for range part {
+					u.Rewards = append(u.Rewards, r)
+				}
 			}
 		}
 	}

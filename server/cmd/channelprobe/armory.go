@@ -26,6 +26,8 @@ type armoryCatalog struct {
 	baseSet       map[uint32]uint32 // only [holy equipment select] gets a permanent stock floor
 	costs         map[armoryRecipe]armoryCost
 	creation      map[uint32]armoryCreateRecipe
+	primerCosts   map[armoryRecipe]armoryCost
+	primerAllowed map[uint32]bool
 }
 
 type armorySection struct {
@@ -58,6 +60,13 @@ func loadArmoryCatalog(archive *pvf.Archive, equipment *catalog.PVFEquipmentLook
 		a.ordinary[id] = true
 	}
 	a.costs = armoryCosts(rules.Transform)
+	a.primerCosts = primerCosts567(rules.Transform)
+	a.primerAllowed = map[uint32]bool{}
+	for _, group := range []string{"oath group", "primer group"} {
+		for _, id := range rules.Categories[group] {
+			a.primerAllowed[id] = true
+		}
+	}
 	a.creation, err = armoryCreateRecipes(rules.Journal, rules.Categories)
 	if err != nil {
 		return nil, err

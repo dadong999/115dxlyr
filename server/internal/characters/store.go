@@ -41,6 +41,8 @@ type Role struct {
 	Fame                  uint32 `json:"-"`
 	DisplayEffect567      byte   `json:"-"`
 	DisplayEffectKnown567 bool   `json:"-"`
+	BlackDiamond567       bool   `json:"-"`
+	BlackDiamondUntil567  int64  `json:"-"`
 }
 type Policy struct {
 	DailyFatigueReset   *FatigueResetPolicy `json:"daily_fatigue_reset,omitempty"`
@@ -54,6 +56,7 @@ type Store struct {
 	legacyCera           bool
 	oddLookup            func(uint32) (catalog.Item, bool) // immutable after matching client initialization
 	oddJob               func(byte) string
+	blackDiamond567      bool
 	skillEnhancement567  bool // enabled at startup only for the matching client
 	roadQuestSource      string
 	epiloQuestSource567  string
@@ -265,7 +268,25 @@ func (s *Store) List(ctx context.Context) ([]Role, error) {
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return nil, e
+	}
+	if s.blackDiamond567 {
+		if len(out) > 0 {
+			until, e := s.BlackDiamondUntil567(ctx, out[0].ID)
+			if e != nil {
+				return nil, e
+			}
+			active := until > time.Now().Unix()
+			for i := range out {
+				out[i].BlackDiamond567 = active
+				out[i].BlackDiamondUntil567 = until
+			}
+		}
+	}
+	return out, nil
 }
 func (s *Store) Create(ctx context.Context, name string, profession byte, options []byte) (Role, error) {
 	var r Role

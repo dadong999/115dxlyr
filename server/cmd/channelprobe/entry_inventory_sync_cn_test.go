@@ -19,7 +19,7 @@ func TestEntryInventorySyncCNReentry(t *testing.T) {
 		switch {
 		case kind == 0 && id == 13 && bytes.Equal(data, gamewire.SharedMaterialListCN(materials)):
 			lists++
-		case kind == 0 && id == 2836 && bytes.Equal(data, gamewire.StarShardSnapshot567(shards)):
+		case kind == 0 && id == 2836 && bytes.Equal(data, gamewire.StarShardSnapshot567(shards, 0)):
 			counters++
 		default:
 			t.Fatalf("unexpected packet %d/%d", kind, id)
@@ -31,7 +31,7 @@ func TestEntryInventorySyncCNReentry(t *testing.T) {
 		if err := sync.sendMaterials(role, materials, write); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := sync.sendShards(role, shards, write); err != nil {
+		if _, err := sync.sendShards(role, shards, 0, write); err != nil {
 			t.Fatal(err)
 		}
 		if lists != want || counters != want {
@@ -56,7 +56,7 @@ func TestEntryInventorySyncCNRetryAfterWriteFailure(t *testing.T) {
 		if err := sync.sendMaterials(1, characters.MaterialBalancesCN{}, fail); err == nil {
 			t.Fatal("failed material snapshot cached")
 		}
-		if sent, err := sync.sendShards(1, [12]uint32{}, fail); sent || err == nil {
+		if sent, err := sync.sendShards(1, [12]uint32{}, 0, fail); sent || err == nil {
 			t.Fatal("failed shard snapshot cached")
 		}
 	}
@@ -78,4 +78,36 @@ func TestEntryInventorySyncCNShardPolling(t *testing.T) {
 	if !sync.readShardsDue(disjoint, false) {
 		t.Fatal("re-entry inherited the previous poll interval")
 	}
+}
+
+func TestEntryInventorySyncCNCommonShards(t *testing.T) {
+	var sync entryInventorySyncCN
+	counts := [12]uint32{3}
+	common := uint32(4)
+	var packets int
+	write := func(kind byte, id uint16, data []byte) error {
+		if kind != 0 || id != 2836 || !bytes.Equal(data, gamewire.StarShardSnapshot567(counts, common)) {
+			t.Fatal("incorrect native 13-pair snapshot")
+		}
+		packets++
+		return nil
+	}
+	refresh := func(want bool, wantPackets int) {
+		t.Helper()
+		sent, e := sync.sendShards(1, counts, common, write)
+		if e != nil || sent != want || packets != wantPackets {
+			t.Fatal(sent, packets, e)
+		}
+	}
+	refresh(true, 1)
+	refresh(false, 1)
+	common++
+	refresh(true, 2) // a common-only change must not be suppressed
+	refresh(false, 2)
+	sync = entryInventorySyncCN{}
+	refresh(true, 3) // same-role re-entry rebuilds the lists
+	common = 0
+	refresh(true, 4) // legitimate zero clears the old UI counter
+	sync = entryInventorySyncCN{}
+	refresh(true, 5)
 }

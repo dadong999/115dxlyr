@@ -173,7 +173,7 @@ func TestLegionSoloRoutes(t *testing.T) {
 						t.Fatalf("operation rewards %d, want %d", len(r.OperationAwards), test.stages)
 					}
 					settled++
-					return run.settle(now, town, r.Content, r.Limit, pool)
+					return run.settle(now, town, r.Content, r.Limit, pool, true)
 				},
 				result: func() []characters.MailAttachment {
 					return run.result
@@ -493,14 +493,10 @@ func TestLegionSoloRoutes(t *testing.T) {
 				t.Fatalf("weekly entries after retry = %d, want 1: %v", used, err)
 			}
 			mail, err := store.PendingCNMail(t.Context(), role.ID, true)
-			if err != nil || len(mail) == 0 || len(mail) != len(run.result) || role.FatigueUsed != rule.Fatigue {
-				t.Fatalf("mail=%d, cost=%d: %v", len(mail), role.FatigueUsed, err)
+			if err != nil || len(mail) != 0 || role.FatigueUsed != rule.Fatigue {
+				t.Fatal("incorrect direct reward or cost", mail, err)
 			}
-			for _, letter := range mail {
-				if err := store.ClaimCNMail(t.Context(), role.ID, []uint64{letter.ID}, true); err != nil {
-					t.Fatalf("claim %d: %v", letter.Attachment.Template, err)
-				}
-			}
+			assertSoloDirectAssets(t, store, role.ID, run.result)
 			t.Log("completed", entered, "mail", len(mail))
 		})
 	}

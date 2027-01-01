@@ -9,7 +9,6 @@ import (
 
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
-	"dnflocal/internal/gamewire"
 	"dnflocal/internal/pvf"
 )
 
@@ -126,7 +125,7 @@ func odysseyFixed(s catalog.Script, t *catalog.UpgradeTicketCatalog, eq *catalog
 	return rewards, nil
 }
 
-func openOdysseyBox(store *characters.Store, role characters.Role, id uint32, p []byte, t *catalog.UpgradeTicketCatalog, eq *catalog.PVFEquipmentLookup, town bool) (characters.Item, []characters.BoosterGranted, error) {
+func openOdysseyBox(store *characters.Store, role characters.Role, id uint32, p []byte, t *catalog.UpgradeTicketCatalog, eq *catalog.PVFEquipmentLookup, town bool, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
 	if !town || store == nil || role.ID <= 0 || !odysseyBox(id) || len(p) < 8 || t == nil || eq == nil {
 		return empty, nil, fmt.Errorf("Odyssey box requires town and a matching catalog")
@@ -144,11 +143,11 @@ func openOdysseyBox(store *characters.Store, role characters.Role, id uint32, p 
 	if !ok || int32(role.Level) < box.MinimumLevel || !(slot >= 65 && slot <= 120 || slot >= 3 && slot <= 8) {
 		return empty, nil, fmt.Errorf("invalid Odyssey box or slot")
 	}
-	u := characters.BoosterUse{Role: role.ID, Slot: slot, Template: id, Count: 1, Origin: fmt.Sprintf("odyssey-box:%d:%d:%d", role.ID, id, time.Now().UnixNano())}
+	u := characters.BoosterUse{Batch: boosterBatchPermit567(permits), Role: role.ID, Slot: slot, Template: id, Count: 1, Origin: fmt.Sprintf("odyssey-box:%d:%d:%d", role.ID, id, time.Now().UnixNano())}
 	switch box.Kind {
 	case "[booster selection]":
 		u.Count = binary.LittleEndian.Uint32(p[2:])
-		if u.Count == 0 || u.Count > 100 {
+		if !boosterBatchAllowed567(id, u.Count, permits) {
 			return empty, nil, fmt.Errorf("invalid Odyssey selection quantity")
 		}
 		plan, err := odysseySelections(box.Source)
@@ -175,22 +174,29 @@ func openOdysseyBox(store *characters.Store, role characters.Role, id uint32, p 
 			if err != nil {
 				return empty, nil, err
 			}
-			for n := uint32(0); n < u.Count; n++ {
-				u.Rewards = append(u.Rewards, r)
+			for _, batchPart := range boosterBatchChunks567(u.Count, permits) {
+				for n := uint32(0); n < batchPart; n++ {
+					u.Rewards = append(u.Rewards, r)
+				}
 			}
 		}
 	case "[booster]":
-		_, count, err := gamewire.DecodeWeightedBooster(p)
+		_, count, err := decodeBoosterWithPermit567(p, permits)
 		if err != nil {
 			return empty, nil, err
+		}
+		if !boosterBatchAllowed567(id, count, permits) {
+			return empty, nil, fmt.Errorf("invalid Odyssey box quantity")
 		}
 		rewards, err := odysseyFixed(box.Source, t, eq)
 		if err != nil {
 			return empty, nil, err
 		}
 		u.Count = count
-		for i := uint32(0); i < count; i++ {
-			u.Rewards = append(u.Rewards, rewards...)
+		for _, batchPart := range boosterBatchChunks567(count, permits) {
+			for i := uint32(0); i < batchPart; i++ {
+				u.Rewards = append(u.Rewards, rewards...)
+			}
 		}
 	default:
 		return empty, nil, fmt.Errorf("unknown Odyssey container type")

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 )
 
 //go:embed equipment_awaken567.json
@@ -67,4 +68,36 @@ func (c EquipmentAwaken567) Quote(item uint32, level byte, group uint32) (Awaken
 		return AwakenQuote567{}, fmt.Errorf("missing or unsupported awakening quote")
 	}
 	return AwakenQuote567{Maximum: c.Maximum, Rate: block.Rates[level], Cost: cost, Upgrades: upgrades}, nil
+}
+
+// ProgressAwakening567 preserves a valid awakening when the successor has the
+// same native refund schedule. Diregie/Michaela progression consumes the old
+// awakening only when the successor does not retain the native equivalent;
+// historical C# Cn115DiregieEquipmentUpgrade follows the same policy.
+func (c EquipmentAwaken567) ProgressAwakening567(before, after uint32, level byte) (byte, error) {
+	if level == 0 || before == after {
+		return level, nil
+	}
+	old, ok := c.byItem[before]
+	if !ok || level > c.Maximum {
+		return 0, fmt.Errorf("unverified source awakening")
+	}
+	next, ok := c.byItem[after]
+	if ok && maps.Equal(old.Refund[level], next.Refund[level]) {
+		return level, nil
+	}
+	return 0, nil
+}
+
+// RefundForPrimer567 is the authored cumulative tune refund. It remains
+// applicable at terminal tuning even when there is no successor upgrade.
+func (c EquipmentAwaken567) RefundForPrimer567(item uint32, level byte) (map[uint32]uint32, error) {
+	if level == 0 {
+		return nil, nil
+	}
+	block, ok := c.byItem[item]
+	if !ok || level > c.Maximum || len(block.Refund[level]) == 0 {
+		return nil, fmt.Errorf("missing primer tuning refund")
+	}
+	return maps.Clone(block.Refund[level]), nil
 }

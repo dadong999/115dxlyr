@@ -93,10 +93,7 @@ func (s *Store) CraftPrimer567(ctx context.Context, role int64, output, route ui
 	if e != sql.ErrNoRows {
 		return out, false, e
 	}
-	// The known disjoint path credits physical shards into current bag.
-	// Do not debit account-vault or archived stock without a verified
-	// native source-selection request.
-	if e = consumePrimerCost567(ctx, tx, role, recipe.Piece, recipe.Required); e != nil {
+	if e = debitStarShard567(ctx, tx, role, recipe.Piece, recipe.Required); e != nil {
 		return out, false, e
 	}
 	for _, v := range costs {

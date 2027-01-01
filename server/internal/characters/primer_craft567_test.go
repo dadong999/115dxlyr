@@ -11,10 +11,9 @@ import (
 )
 
 func TestPrimerCraftActual567(t *testing.T) {
-	source := os.Getenv("DNF_TEST_BOOK_ROLES")
 	cache := os.Getenv("DNF_TEST_SCRIPT_CACHE")
-	if source == "" || cache == "" {
-		t.Skip("actual source snapshot")
+	if cache == "" {
+		t.Skip("actual source catalog")
 	}
 	a, e := pvf.OpenScriptCache(cache)
 	if e != nil {
@@ -38,14 +37,7 @@ func TestPrimerCraftActual567(t *testing.T) {
 			if rec.Piece != tc.piece || rec.Required != tc.threshold || len(rec.Routes[tc.route]) != 3 {
 				t.Fatal(rec)
 			}
-			raw, e := os.ReadFile(source)
-			if e != nil {
-				t.Fatal(e)
-			}
 			p := filepath.Join(t.TempDir(), "roles.sqlite")
-			if e = os.WriteFile(p, raw, 0600); e != nil {
-				t.Fatal(e)
-			}
 			s, e := Open(p)
 			if e != nil {
 				t.Fatal(e)
@@ -58,10 +50,18 @@ func TestPrimerCraftActual567(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			var account string
-			ck(s.db.QueryRow("SELECT account FROM characters WHERE id=1").Scan(&account))
-			// Only mutate the copied test fixture. Real item and fee IDs come
-			// exclusively from the actual PVF route, not arbitrary IDs/counts.
+			ck(s.OpenGameplay(ctx))
+			ck(s.OpenQuestsAndWallets(ctx))
+			role, e := s.Create(ctx, "PrimerFixture", 0, make([]byte, 10))
+			ck(e)
+			if role.ID != 1 {
+				t.Fatal("unexpected fixture role")
+			}
+			_, e = s.db.Exec("INSERT INTO wallets(character_id,gold) VALUES(1,0) ON CONFLICT(character_id) DO NOTHING")
+			ck(e)
+			_, _, e = s.StarShardSnapshotCounts567(ctx, 1)
+			ck(e)
+			// Seed an independent native test ledger, not a pre-existing player's inventory.
 			seed := func(id, n uint32) {
 				t.Helper()
 				if id == 0 {
@@ -69,8 +69,8 @@ func TestPrimerCraftActual567(t *testing.T) {
 					ck(e)
 					return
 				}
-				if sharedSlotCN(id) != 0 {
-					_, e = s.db.Exec("INSERT INTO account_material_native(account,template,quantity) VALUES(?,?,?) ON CONFLICT(account,template) DO UPDATE SET quantity=excluded.quantity", account, id, n)
+				if IsStarShard567(id) {
+					_, e = s.db.Exec("INSERT INTO star_shards567(role,template,total) VALUES(1,?,?) ON CONFLICT(role,template) DO UPDATE SET total=excluded.total", id, n)
 					ck(e)
 					return
 				}
@@ -86,8 +86,8 @@ func TestPrimerCraftActual567(t *testing.T) {
 				var n uint32
 				if id == 0 {
 					ck(s.db.QueryRow("SELECT gold FROM wallets WHERE character_id=1").Scan(&n))
-				} else if sharedSlotCN(id) != 0 {
-					ck(s.db.QueryRow("SELECT quantity FROM account_material_native WHERE account=? AND template=?", account, id).Scan(&n))
+				} else if IsStarShard567(id) {
+					ck(s.db.QueryRow("SELECT total FROM star_shards567 WHERE role=1 AND template=?", id).Scan(&n))
 				} else {
 					ck(s.db.QueryRow("SELECT coalesce(sum(quantity),0) FROM stackable_items WHERE character_id=1 AND template=?", id).Scan(&n))
 				}

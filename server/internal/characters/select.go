@@ -166,6 +166,16 @@ func selectSuccess565(r Role, completed bool) ([]byte, error) {
 		return nil, e
 	}
 	capacity := 241 + len(tutorialFlags)
+	// Actual 56.7.15 S4 reader 1454592b6 counts entries and reads a u8
+	// service kind at 1454592cd plus raw eight bytes at 1454592db.
+	// Only source-authenticated account Black Diamond is injected.
+	remainingDiamond := int64(0)
+	if r.BlackDiamond567 {
+		remainingDiamond = max(0, r.BlackDiamondUntil567-time.Now().Unix())
+	}
+	if remainingDiamond > 0 {
+		capacity += 9
+	}
 	b := make([]byte, 0, capacity)
 	u32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }
 	u16 := func(v uint16) { b = binary.LittleEndian.AppendUint16(b, v) }
@@ -176,9 +186,14 @@ func selectSuccess565(r Role, completed bool) ([]byte, error) {
 	u16(r.FatigueUsed)          // @11
 	u16(r.Fatigue)              // @13
 	u16(0)                      // @15
-	b = append(b, 0)            // @17 premiumCount = 0
-	u32(0)                      // @18 cash/cera
-	for i := 0; i < 30; i++ {   // @22..201 thirty (u16,u32) quest slots
+	if remainingDiamond > 0 {
+		b = append(b, 1, BlackDiamondPremium567)
+		b = binary.LittleEndian.AppendUint64(b, uint64(remainingDiamond))
+	} else {
+		b = append(b, 0)
+	}
+	u32(0)                    // @18 cash/cera
+	for i := 0; i < 30; i++ { // @22..201 thirty (u16,u32) quest slots
 		u16(0xffff)
 		u32(0)
 	}

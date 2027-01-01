@@ -73,10 +73,17 @@ func placeStackable(ctx context.Context, tx *sql.Tx, role int64, template, quant
 		}
 		return item, err
 	}
+	if template == catalog.GuildCoinID {
+		slotMin, slotMax, _ = catalog.StackableSlotRange("[quest]")
+	}
 	stackLimit = catalog.EffectiveStackLimit(stackLimit)
 	var slot, stacked uint32
 	merged := false
-	e := tx.QueryRowContext(ctx, "SELECT slot,quantity FROM stackable_items WHERE character_id=? AND template=? AND quantity+?<=? ORDER BY slot LIMIT 1",
+	query := "SELECT slot,quantity FROM stackable_items WHERE character_id=? AND template=? AND quantity+?<=? ORDER BY slot LIMIT 1"
+	if template == catalog.GuildCoinID {
+		query = "SELECT slot,quantity FROM stackable_items WHERE character_id=? AND template=? AND quantity+?<=? AND slot BETWEEN 177 AND 232 ORDER BY slot LIMIT 1"
+	}
+	e := tx.QueryRowContext(ctx, query,
 		role, template, quantity, stackLimit).Scan(&slot, &stacked)
 	if e == nil {
 		merged = true

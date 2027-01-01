@@ -99,3 +99,28 @@ func (r *OathSelections) Group(item uint32) (index, initial uint32) {
 func (r *OathSelections) Allows(item, choice uint32) bool {
 	return r != nil && r.items[item] != nil && slices.Contains(r.items[item].choices, choice)
 }
+
+// SeasonMistOaths reads the native level->common oath template triples, never a
+// client-provided free template or a fixed level-100 assumption.
+func (l *PVFEquipmentLookup) SeasonMistOaths() (map[uint32]uint32, error) {
+	if l == nil || l.archive == nil {
+		return nil, fmt.Errorf("missing oath script")
+	}
+	cells, err := l.archive.Tokens("etc/115lvability2/oathsystemscript.cos")
+	if err != nil {
+		return nil, err
+	}
+	block, err := textSingleBlock(cells, "seasonlevel oath item")
+	if err != nil || len(block) == 0 || len(block)%3 != 0 {
+		return nil, fmt.Errorf("invalid mist oath thresholds")
+	}
+	out := map[uint32]uint32{}
+	for i := 0; i < len(block); i += 3 {
+		lev, id := block[i], block[i+1]
+		if lev.Type != 0 || id.Type != 0 || lev.Value <= 0 || id.Value <= 0 || block[i+2].Type != 6 || out[uint32(lev.Value)] != 0 {
+			return nil, fmt.Errorf("invalid mist oath threshold")
+		}
+		out[uint32(lev.Value)] = uint32(id.Value)
+	}
+	return out, nil
+}

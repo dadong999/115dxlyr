@@ -39,6 +39,7 @@ type BoosterGranted struct {
 
 // BoosterUse 是一次"使用开箱道具"的完整请求。
 type BoosterUse struct {
+	Batch         *BoosterBatch567
 	DoubleJar     bool   // two separate draws from a verified legacy jar
 	Count         uint32 // number of boxes; zero retains the legacy one-box caller
 	Role          int64
@@ -62,7 +63,7 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 	if u.Count == 0 {
 		u.Count = 1
 	}
-	if u.Count > 100 || len(u.Rewards) == 0 || u.Material == u.Template {
+	if (u.Batch == nil && u.Count > 100 || u.Batch != nil && !u.Batch.ValidFor(u.Template, u.Count)) || len(u.Rewards) == 0 || u.Material == u.Template {
 		return usedItem, nil, fmt.Errorf("invalid booster transaction")
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -70,6 +71,21 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 		return usedItem, nil, e
 	}
 	defer tx.Rollback()
+	if u.Batch != nil {
+		if e = boosterTable567(ctx, tx); e != nil {
+			return usedItem, nil, e
+		}
+		prior, grants, found, err := boosterReplayTx567(ctx, tx, u.Role, u.Batch.Key, u.Slot, u.Count)
+		if err != nil {
+			return usedItem, nil, err
+		}
+		if found {
+			if prior.Template != u.Template {
+				return usedItem, nil, fmt.Errorf("booster replay template conflict")
+			}
+			return prior, grants, tx.Commit()
+		}
+	}
 	if e = tx.QueryRowContext(ctx, "SELECT quantity FROM stackable_items WHERE character_id=? AND slot=? AND template=?",
 		u.Role, u.Slot, u.Template).Scan(&usedItem.Quantity); e != nil {
 		return usedItem, nil, e
@@ -200,6 +216,17 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 				granted = append(granted, grant)
 				continue
 			}
+			if IsStarShard567(r.Template) {
+				if !r.Stackable || r.Avatar {
+					return usedItem, nil, fmt.Errorf("invalid booster star shard reward")
+				}
+				if e = creditStarShard567(ctx, tx, u.Role, r.Template, r.Count); e != nil {
+					return usedItem, nil, e
+				}
+				// S160 reward display serializes only template/count; no bag patch or slot.
+				granted = append(granted, BoosterGranted{Template: r.Template, Count: r.Count})
+				continue
+			}
 			if r.Stackable && s.IsShopContract(r.Template) {
 				if e = s.grantShopContract(ctx, tx, u.Role, r.Template, r.Count); e != nil {
 					return usedItem, nil, e
@@ -211,6 +238,14 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 			if r.Stackable {
 				if r.SlotMin == 0 || r.SlotMax < r.SlotMin {
 					return usedItem, nil, fmt.Errorf("booster reward %d has no sourced bag page", r.Template)
+				}
+				if u.Batch != nil {
+					part, err := placeBoosterStacks567(ctx, tx, u.Role, r.Template, r.Count, r.StackLimit, r.SlotMin, r.SlotMax, used)
+					if err != nil {
+						return usedItem, nil, err
+					}
+					granted = append(granted, part...)
+					continue
 				}
 				row, e = placeStackable(ctx, tx, u.Role, r.Template, r.Count, r.StackLimit, r.SlotMin, r.SlotMax, used)
 			} else if r.Avatar {
@@ -247,6 +282,11 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 				return usedItem, nil, e
 			}
 			granted = append(granted, BoosterGranted{Template: r.Template, Count: r.Count, Slot: row.Slot})
+		}
+	}
+	if u.Batch != nil {
+		if e = saveBoosterBatch567(ctx, tx, u.Role, *u.Batch, usedItem, granted); e != nil {
+			return usedItem, nil, e
 		}
 	}
 	return usedItem, granted, tx.Commit()

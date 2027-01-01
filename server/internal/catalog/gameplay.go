@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -274,6 +275,11 @@ func LoadGameplay(p, source string) (Gameplay, error) {
 	}
 	if g.Source.Checksum != source || len(g.ExperienceThresholds) == 0 {
 		return g, fmt.Errorf("gameplay source mismatch")
+	}
+	// Current CN ordinary random eligibility; ground drops and free cards
+	// share the candidate list, while authored direct rewards stay intact.
+	if _, e = ordinaryRandomEligibility567(&g, filepath.Join(filepath.Dir(p), "items.db")); e != nil {
+		return g, e
 	}
 	return g, nil
 }

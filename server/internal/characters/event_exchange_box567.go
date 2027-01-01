@@ -13,7 +13,7 @@ import (
 // one native avatar-emblem selector. No reward or buy price is supplied by
 // the client. Limit the selector to the published physical group.
 func eventBoxRewards567(r *catalog.EventExchangeRules567, template, count, choice uint32) ([]catalog.Item, uint32, error) {
-	if r == nil || !r.Ready(template) || count == 0 || count > 100 {
+	if r == nil || !r.Ready(template) || count == 0 || count > 10000 {
 		return nil, 0, fmt.Errorf("event box unavailable")
 	}
 	box := r.Items[template]
@@ -80,9 +80,9 @@ type EventBoxResult567 struct {
 	Granted []BoosterGranted
 }
 
-func (s *Store) OpenEventExchangeBox567(ctx context.Context, role int64, r *catalog.EventExchangeRules567, slot uint16, template, count, choice uint32, key string) (Item, []BoosterGranted, error) {
+func (s *Store) OpenEventExchangeBox567(ctx context.Context, role int64, r *catalog.EventExchangeRules567, slot uint16, template, count, choice uint32, key string, permits ...BoosterBatch567) (Item, []BoosterGranted, error) {
 	var out EventBoxResult567
-	if role <= 0 || key == "" || slot < 65 || slot > 120 {
+	if role <= 0 || key == "" || slot < 65 || slot > 120 || !batchAllowed567(template, count, permits) {
 		return out.Used, nil, fmt.Errorf("invalid event box source")
 	}
 	children, units, e := eventBoxRewards567(r, template, count, choice)
@@ -141,12 +141,15 @@ func (s *Store) OpenEventExchangeBox567(ctx context.Context, role int64, r *cata
 			if !ok {
 				return out.Used, nil, fmt.Errorf("event box reward page")
 			}
-			added := count * units
-			row, e := placeStackable(ctx, tx, role, it.ID, added, it.StackLimit, lo, hi, used)
-			if e != nil {
-				return out.Used, nil, e
+			total := uint64(count) * uint64(units)
+			if total > uint64(^uint32(0)) {
+				return out.Used, nil, fmt.Errorf("event reward overflow")
 			}
-			out.Granted = append(out.Granted, BoosterGranted{Template: it.ID, Count: added, Slot: row.Slot})
+			part, err := placeBoosterStacks567(ctx, tx, role, it.ID, uint32(total), it.StackLimit, lo, hi, used)
+			if err != nil {
+				return out.Used, nil, err
+			}
+			out.Granted = append(out.Granted, part...)
 		} else {
 			for n := uint32(0); n < count; n++ {
 				origin := fmt.Sprintf("event-box567:%d:%s:%d", role, key, n)
@@ -156,6 +159,11 @@ func (s *Store) OpenEventExchangeBox567(ctx context.Context, role int64, r *cata
 				}
 				out.Granted = append(out.Granted, BoosterGranted{Template: it.ID, Count: 1, Slot: row.Slot})
 			}
+		}
+	}
+	if len(permits) == 1 {
+		if e = saveBoosterBatch567(ctx, tx, role, permits[0], out.Used, out.Granted); e != nil {
+			return out.Used, nil, e
 		}
 	}
 	data, e = json.Marshal(out)

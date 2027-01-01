@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // The request names packs. Product.Count is the number of units per pack,
@@ -50,6 +51,8 @@ func quoteShopProduct(p catalog.CeraShopProduct, packs uint32) (shopQuote, error
 
 func shopRefusal(err error, missing uint32, q shopQuote) string {
 	switch {
+	case errors.Is(err, characters.ErrPassRole567):
+		return err.Error()
 	case errors.Is(err, characters.ErrSeasonQuota567):
 		return "该账号已达本期购买上限，未扣费。"
 	case errors.Is(err, catalog.ErrUnsupportedMedicine):
@@ -79,7 +82,7 @@ func shopRefusal(err error, missing uint32, q shopQuote) string {
 // has no choice of target and must never destroy them as a healing potion.
 func specialShopAction(id uint32) bool {
 	switch id {
-	case 2683829, 490716415, 490720182, 490720305:
+	case 2683829, 490716415, 490720182, 490720305, 490719450, 490719451:
 		return true
 	}
 	return false
@@ -97,6 +100,13 @@ func sendShopContracts(store *characters.Store, role int64, send func(byte, uint
 	rows, err := store.ShopContracts(context.Background(), role)
 	if err != nil {
 		return err
+	}
+	until, err := store.BlackDiamondUntil567(context.Background(), role)
+	if err != nil {
+		return err
+	}
+	if remaining := until - time.Now().Unix(); remaining > 0 {
+		rows = append(rows, characters.ActiveShopContract{Type: characters.BlackDiamondPremium567, Remaining: remaining})
 	}
 	for _, r := range rows {
 		if err := send(0, 66, shopContractBody(r)); err != nil {

@@ -211,6 +211,12 @@ func placeDisjointRewards(ctx context.Context, tx *sql.Tx, role int64, grants []
 		if !ok || g.Kind == "" || g.Template <= 2 || g.Count == 0 {
 			return nil, fmt.Errorf("invalid disjoint grant")
 		}
+		if IsStarShard567(g.Template) {
+			if err := creditStarShard567(ctx, tx, role, g.Template, g.Count); err != nil {
+				return nil, err
+			}
+			continue // N2836 publishes the balance, not an item slot.
+		}
 		if item, shared, err := creditSharedCN(ctx, tx, role, g.Template, g.Count); err != nil {
 			return nil, err
 		} else if shared {

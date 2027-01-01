@@ -126,6 +126,10 @@ func (f *SkyFeature567) Rewards(route byte) ([]SkyReward567, error) {
 }
 
 // Event account bag also contains the physical sky reward; unlike shop coins this is not an exchange tender.
+// RadiantSoul567 is explicitly [stack in account inventory] in the
+// native 56.7.15 10415191.stk; its migrated count is in space44, not space36.
+const RadiantSoul567 uint32 = 10415191
+
 func EventAccountStack567(id uint32) bool {
-	return EventExchangeCurrency567(id) || id == SkyAccountReward567
+	return EventExchangeCurrency567(id) || id == SkyAccountReward567 || id == RadiantSoul567
 }

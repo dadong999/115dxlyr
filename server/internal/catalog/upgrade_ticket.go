@@ -323,6 +323,9 @@ func (c *UpgradeTicketCatalog) StackableDef(item uint32) (Item, bool) {
 		return Item{}, false
 	}
 	types := section(script.Cells, "[stackable type]")
+	if task, ok := guildCoinTaskType567(item, script); ok {
+		types = task
+	}
 	if len(types) == 0 || types[0].Type != 6 || types[0].Text == "" {
 		return Item{}, false
 	}

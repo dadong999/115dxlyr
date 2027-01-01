@@ -59,8 +59,11 @@ func (s *activitySession) login(a *localActivities, store *characters.Store, r c
 			for _, plan := range s.passes567 {
 				if uint32(r.Profession) == plan.Job && uint32(r.Growth) == plan.Growth {
 					s.eligiblePass567 = plan
-					_, err := store.ApplyPass567(context.Background(), r.ID, plan, characters.PassAction567{At: now, Visit: true})
+					st, err := store.ApplyPass567(context.Background(), r.ID, plan, characters.PassAction567{At: now, Visit: true})
 					s.report("pass-login", err)
+					if err == nil && st.Role == r.ID && st.Eligible {
+						s.report("pass-login-profile", syncNativeCharacterPassBound567(store, plan, send, log))
+					}
 				}
 			}
 		}

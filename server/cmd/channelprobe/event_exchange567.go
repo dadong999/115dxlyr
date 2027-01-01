@@ -264,7 +264,7 @@ func eventExchangeBuy567(store *characters.Store, role characters.Role, rules *c
 	}
 	return sendEventExchangeCounts567(store, role.ID, rules, now, false, send) == nil
 }
-func openEventExchangeBoxWire567(s *characters.Store, role characters.Role, r *catalog.EventExchangeRules567, template uint32, body []byte, key string) (characters.Item, []characters.BoosterGranted, error) {
+func openEventExchangeBoxWire567(s *characters.Store, role characters.Role, r *catalog.EventExchangeRules567, template uint32, body []byte, key string, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
 	if template == 490043858 {
 		if len(body) != 16 || binary.LittleEndian.Uint32(body[2:]) != 1 || body[6] != 0 || body[7] != 0 || binary.LittleEndian.Uint32(body[12:]) != 0 {
@@ -272,9 +272,9 @@ func openEventExchangeBoxWire567(s *characters.Store, role characters.Role, r *c
 		}
 		return s.OpenEventExchangeBox567(context.Background(), role.ID, r, binary.LittleEndian.Uint16(body), template, 1, binary.LittleEndian.Uint32(body[8:]), key)
 	}
-	slot, count, e := gamewire.DecodeWeightedBooster(body)
+	slot, count, e := decodeBoosterWithPermit567(body, permits)
 	if e != nil {
 		return empty, nil, e
 	}
-	return s.OpenEventExchangeBox567(context.Background(), role.ID, r, slot, template, count, 0, key)
+	return s.OpenEventExchangeBox567(context.Background(), role.ID, r, slot, template, count, 0, key, permits...)
 }

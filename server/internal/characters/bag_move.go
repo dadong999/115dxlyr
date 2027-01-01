@@ -20,6 +20,10 @@ type BagMoveResult struct {
 // 3-8 是快捷栏格位:客户端会把材料拖进去(2026-09-16 实测,请求把空快捷格放在
 // 前面、材料放在后面),所以这一段不按分页限制种类,只要求是可堆叠物品。
 func compatibleBagSlot(def catalog.Item, slot uint16) bool {
+	if def.Stackable && def.ID == catalog.GuildCoinID {
+		lo, hi, _ := catalog.StackableSlotRange("[quest]")
+		return slot >= lo && slot <= hi
+	}
 	if !def.Stackable {
 		_, ok := BodySlots[def.Kind]
 		return ok && slot >= 9 && slot <= 64

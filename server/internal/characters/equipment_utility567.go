@@ -17,6 +17,11 @@ type EquipUtilityChange567 struct {
 	State          []byte
 }
 type EquipUtilitySharedDelta567 struct{ Template, Before, Cost uint32 }
+type EquipUtilityEventDelta567 struct {
+	Template, Before, Cost uint32
+	Slot                   uint16
+	State                  []byte
+}
 type EquipUtilityCommit567 struct {
 	Role                 int64
 	Key                  string
@@ -26,6 +31,7 @@ type EquipUtilityCommit567 struct {
 	Changes              []EquipUtilityChange567
 	Materials            []StackableDelta
 	Shared               []EquipUtilitySharedDelta567
+	Event                []EquipUtilityEventDelta567
 	GoldBefore, GoldCost uint32
 }
 
@@ -141,6 +147,14 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 		}
 		sharedSeen[d.Template] = true
 	}
+	eventSeen := map[uint32]bool{}
+	for _, d := range c.Event {
+		if c.Mode != "awake" || d.Template != catalog.RadiantSoul567 || eventSeen[d.Template] || d.Cost == 0 || d.Cost > d.Before || d.Slot >= 64 ||
+			(len(d.State) != 0 && (len(d.State) != 212 || binary.LittleEndian.Uint16(d.State) != d.Slot || binary.LittleEndian.Uint32(d.State[2:]) != d.Template || binary.LittleEndian.Uint32(d.State[6:]) != d.Before)) {
+			return result, fmt.Errorf("invalid utility event payment")
+		}
+		eventSeen[d.Template] = true
+	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return result, e
@@ -158,7 +172,7 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 		return result, e
 	}
 	var owned bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM characters WHERE id=? AND account='local-stage1')`, c.Role).Scan(&owned); e != nil || !owned {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM characters WHERE id=? AND account<>'' AND account NOT LIKE 'deleted:%')`, c.Role).Scan(&owned); e != nil || !owned {
 		return result, fmt.Errorf("utility owner mismatch")
 	}
 	for _, change := range c.Changes {
@@ -204,6 +218,26 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 				return result, fmt.Errorf("shared material balance changed")
 			}
 			if _, err = sharedMaterialChange(ctx, tx, account, d.Template, -int64(d.Cost)); err != nil {
+				return result, err
+			}
+		}
+	}
+	if len(c.Event) > 0 {
+		account, active, err := eventInventoryAccount567(ctx, tx, c.Role)
+		if err != nil {
+			return result, err
+		}
+		if !active {
+			return result, fmt.Errorf("event material ledger unavailable")
+		}
+		for _, d := range c.Event {
+			var balance uint32
+			var state []byte
+			err = tx.QueryRowContext(ctx, "SELECT count,state FROM event_inventory_items567 WHERE account=? AND slot=? AND template=?", account, d.Slot, d.Template).Scan(&balance, &state)
+			if err != nil || balance != d.Before || !bytes.Equal(state, d.State) {
+				return result, fmt.Errorf("event material balance changed")
+			}
+			if _, err = eventInventoryChange567(ctx, tx, account, d.Template, -int64(d.Cost)); err != nil {
 				return result, err
 			}
 		}

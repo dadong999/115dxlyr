@@ -406,27 +406,29 @@ func (s *conquestSession) finishWorldBoss(now time.Time, c conquestClient, score
 	s.result = append([]gamewire.RaidPacket{{Kind: 0, ID: 2766, Body: gamewire.WorldBossResult(run.Damage, run.Dungeon, elapsed)}}, views[1:]...)
 	return s.withBoard(now, s.result...)
 }
-func openWorldBossPrize(r *catalog.WorldBossRule, store *characters.Store, role int64, slot uint16, template, count uint32) (characters.Item, []characters.BoosterGranted, error) {
-	if count == 0 || count > 100 || !r.IsPrizeBox(template) {
+func openWorldBossPrize(r *catalog.WorldBossRule, store *characters.Store, role int64, slot uint16, template, count uint32, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
+	if !boosterBatchAllowed567(template, count, permits) || !r.IsPrizeBox(template) {
 		return characters.Item{}, nil, fmt.Errorf("invalid world boss prize use")
 	}
 	var rewards []characters.BoosterReward
-	for i := uint32(0); i < count; i++ {
-		roll, err := r.RollPrizeBox(template, nil)
-		if err != nil {
-			return characters.Item{}, nil, err
-		}
-		for _, v := range roll {
-			def, ok := r.BoxItems[v.Item]
-			if !ok {
-				return characters.Item{}, nil, fmt.Errorf("missing actual prize reward")
+	for _, batchPart := range boosterBatchChunks567(count, permits) {
+		for i := uint32(0); i < batchPart; i++ {
+			roll, err := r.RollPrizeBox(template, nil)
+			if err != nil {
+				return characters.Item{}, nil, err
 			}
-			lo, hi, ok := characters.StackableSlotRange(def.Kind)
-			if !ok {
-				return characters.Item{}, nil, fmt.Errorf("invalid prize bag page")
+			for _, v := range roll {
+				def, ok := r.BoxItems[v.Item]
+				if !ok {
+					return characters.Item{}, nil, fmt.Errorf("missing actual prize reward")
+				}
+				lo, hi, ok := characters.StackableSlotRange(def.Kind)
+				if !ok {
+					return characters.Item{}, nil, fmt.Errorf("invalid prize bag page")
+				}
+				rewards = append(rewards, characters.BoosterReward{Template: v.Item, Count: v.Count, Stackable: true, StackLimit: def.StackLimit, SlotMin: lo, SlotMax: hi})
 			}
-			rewards = append(rewards, characters.BoosterReward{Template: v.Item, Count: v.Count, Stackable: true, StackLimit: def.StackLimit, SlotMin: lo, SlotMax: hi})
 		}
 	}
-	return store.UseBooster(context.Background(), characters.BoosterUse{Role: role, Slot: slot, Template: template, Count: count, Origin: fmt.Sprintf("worldboss-prize:%d:%d", role, time.Now().UnixNano()), Rewards: rewards})
+	return store.UseBooster(context.Background(), characters.BoosterUse{Batch: boosterBatchPermit567(permits), Role: role, Slot: slot, Template: template, Count: count, Origin: fmt.Sprintf("worldboss-prize:%d:%d", role, time.Now().UnixNano()), Rewards: rewards})
 }

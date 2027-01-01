@@ -118,6 +118,10 @@ func ParseHistoryBooster567(s Script) (HistoryBooster567, error) {
 			"[booster result period restrict item]", "[check inven slot]", "[cool time]", "[set disjoint instance type]":
 			// The permanent archive omits expiry. Bag placement is checked by
 			// the transaction. Shop quotas don't change the draw probabilities.
+		case "[mulit open limit]", "[disable open at once]":
+			if !BoosterBatchMetadata567(field.Text, args) {
+				return out, fmt.Errorf("invalid booster batch metadata")
+			}
 		default:
 			return out, fmt.Errorf("unsupported historical booster condition %s", field.Text)
 		}

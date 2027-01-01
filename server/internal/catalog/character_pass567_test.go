@@ -81,3 +81,19 @@ func TestCharacterPass567RejectsMismatchedSource(t *testing.T) {
 		}
 	}
 }
+
+func TestCharacterPassTicketEligibility567(t *testing.T) {
+	for job := byte(0); job < 18; job++ {
+		for growth := byte(0); growth < 16; growth++ {
+			if CharacterPassTicketAllowed567(490719450, job, growth, 115) != (job == 17 && growth == 1) {
+				t.Fatal(job, growth)
+			}
+			if CharacterPassTicketAllowed567(490719451, job, growth, 115) != (job == 14 && growth == 5) {
+				t.Fatal(job, growth)
+			}
+			if !CharacterPassTicketAllowed567(1234, job, growth, 115) {
+				t.Fatal("unrelated product")
+			}
+		}
+	}
+}

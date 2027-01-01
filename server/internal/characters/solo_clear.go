@@ -37,6 +37,15 @@ func (s *Store) SoloRewardCount(ctx context.Context, role int64, content uint16,
 // attachment. Receipts survive mail claims and weekly resets. A retry may
 // have rolled different items, but only the first committed roll is sent.
 func (s *Store) SettleSolo(ctx context.Context, role int64, run string, content uint16, week string, limit int, items []MailAttachment) (bool, error) {
+	return s.settleSolo(ctx, role, run, content, week, limit, items, false)
+}
+
+// SettleSoloDirect pays ordinary verified clear rewards directly to inventory.
+// It shares exactly the same receipt namespace as legacy mail settlement.
+func (s *Store) SettleSoloDirect(ctx context.Context, role int64, run string, content uint16, week string, limit int, items []MailAttachment) (bool, error) {
+	return s.settleSolo(ctx, role, run, content, week, limit, items, true)
+}
+func (s *Store) settleSolo(ctx context.Context, role int64, run string, content uint16, week string, limit int, items []MailAttachment, direct bool) (bool, error) {
 	if strings.TrimSpace(run) == "" || limit <= 0 || len(items) == 0 {
 		return false, fmt.Errorf("invalid solo clear")
 	}
@@ -81,6 +90,12 @@ func (s *Store) SettleSolo(ctx context.Context, role int64, run string, content 
 			return false, fmt.Errorf("solo clear content conflict")
 		}
 		return previous.Valid, nil
+	}
+	if direct {
+		items, err = s.deliverSoloClearDirect(ctx, tx, role, run, items)
+		if err != nil {
+			return false, err
+		}
 	}
 	// CNMailLimit is the visible page size. PendingCNMail returns the
 	// oldest unclaimed items, so overflow becomes visible after claims.

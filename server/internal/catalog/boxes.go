@@ -146,6 +146,10 @@ func StoreBoosterGroups(s Script) ([][]BoosterEntry, error) {
 			"[attach type]", "[minimum level]", "[icon]", "[icon marks]", "[/icon marks]",
 			"[move wav]", "[stack limit]", "[hide booster info]", "[action usable place]",
 			"[/action usable place]", "[impossible contents]", "[/impossible contents]":
+		case "[mulit open limit]", "[disable open at once]":
+			if !BoosterBatchMetadata567(field.Text, v) {
+				return nil, fmt.Errorf("invalid booster batch metadata")
+			}
 		default:
 			return nil, fmt.Errorf("unsupported shop booster condition %s", field.Text)
 		}
@@ -162,6 +166,11 @@ func ProjectBoxItem(id uint32, s Script, stackable bool) (Item, error) {
 		tag = "[stackable type]"
 	}
 	v := section(s.Cells, tag)
+	if stackable {
+		if task, ok := guildCoinTaskType567(id, s); ok {
+			v = task
+		}
+	}
 	if len(v) == 0 || v[0].Type != 6 {
 		return out, fmt.Errorf("missing item type")
 	}

@@ -249,9 +249,9 @@ func (s *Store) SkyAction567(ctx context.Context, role int64, r *catalog.SkyFeat
 	}
 	return out, tx.Commit()
 }
-func (s *Store) SkyOpenRewardBox567(ctx context.Context, role int64, r *catalog.SkyFeature567, slot uint16, count uint32, key string) (Item, []BoosterGranted, error) {
+func (s *Store) SkyOpenRewardBox567(ctx context.Context, role int64, r *catalog.SkyFeature567, slot uint16, count uint32, key string, permits ...BoosterBatch567) (Item, []BoosterGranted, error) {
 	var out EventBoxResult567
-	if !r.Valid() || slot < 65 || slot > 120 || count == 0 || count > 100 || key == "" {
+	if !r.Valid() || slot < 65 || slot > 120 || !batchAllowed567(10407640, count, permits) || key == "" {
 		return out.Used, nil, fmt.Errorf("invalid sky box")
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -299,11 +299,15 @@ func (s *Store) SkyOpenRewardBox567(ctx context.Context, role int64, r *catalog.
 	if !ok {
 		return out.Used, nil, fmt.Errorf("sky box reward kind")
 	}
-	row, e := placeStackable(ctx, tx, role, it.ID, count, it.StackLimit, lo, hi, used)
+	out.Granted, e = placeBoosterStacks567(ctx, tx, role, it.ID, count, it.StackLimit, lo, hi, used)
 	if e != nil {
 		return out.Used, nil, e
 	}
-	out.Granted = []BoosterGranted{{Template: it.ID, Count: count, Slot: row.Slot}}
+	if len(permits) == 1 {
+		if e = saveBoosterBatch567(ctx, tx, role, permits[0], out.Used, out.Granted); e != nil {
+			return out.Used, nil, e
+		}
+	}
 	data, e = json.Marshal(out)
 	if e != nil {
 		return out.Used, nil, e

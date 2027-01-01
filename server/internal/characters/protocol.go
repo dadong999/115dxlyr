@@ -223,8 +223,12 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 		if r.Fatigue > r.FatigueUsed {
 			remaining = r.Fatigue - r.FatigueUsed
 		}
+		bonus := r.BonusFatigue
+		if cn567 && r.BlackDiamond567 && r.Fatigue == 188 && bonus == 0 {
+			remaining, bonus = blackDiamondRosterFatigue567(r)
+		}
 		b = binary.LittleEndian.AppendUint16(b, remaining)
-		b = binary.LittleEndian.AppendUint16(b, r.BonusFatigue)
+		b = binary.LittleEndian.AppendUint16(b, bonus)
 		zero(4 + 1)
 		// Cn115RosterUnlocks.ProjectFlags uses base 31 in the 93-byte
 		// roster suffix. Alternative modes share one flag per activity.
@@ -246,6 +250,9 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 			}
 		}
 		if cn567 {
+			if r.BlackDiamond567 {
+				b[suffix+23] = 1
+			}
 			// Native mode2 reads this u16 as a per-character aura-enable
 			// boolean (charinfo+0x65a -> actor+0x29e1). Ordinary aura
 			// animations use the native PVF fallback; no extra item is sent.

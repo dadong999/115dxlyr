@@ -3,6 +3,7 @@ package characters
 import (
 	"context"
 	"database/sql"
+	"dnflocal/internal/catalog"
 	"fmt"
 )
 
@@ -33,6 +34,10 @@ func grantQuestStack(ctx context.Context, tx *sql.Tx, role int64, template, amou
 	bounds := [2]uint16{65, 120}
 	if len(ranges) > 0 {
 		bounds = ranges[0]
+	}
+	if template == catalog.GuildCoinID {
+		lo, hi, _ := catalog.StackableSlotRange("[quest]")
+		bounds = [2]uint16{lo, hi}
 	}
 	if bounds[0] < 9 || bounds[1] < bounds[0] || bounds[1] > 344 {
 		return nil, fmt.Errorf("invalid quest reward page")

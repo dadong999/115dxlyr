@@ -24,8 +24,25 @@ func TestAdventureBookWire567(t *testing.T) {
 	var counts [12]uint32
 	counts[7] = 28
 	counts[10] = 28
-	b := StarShardSnapshot567(counts)
-	if len(b) != 104 || binary.LittleEndian.Uint32(b[7*8:]) != 10415222 || binary.LittleEndian.Uint32(b[7*8+4:]) != 28 || binary.LittleEndian.Uint64(b[96:]) != 0 {
+	b := StarShardSnapshot567(counts, 4)
+	if len(b) != 104 || binary.LittleEndian.Uint32(b[7*8:]) != 10415222 || binary.LittleEndian.Uint32(b[7*8+4:]) != 28 || binary.LittleEndian.Uint32(b[96:]) != 10415214 || binary.LittleEndian.Uint32(b[100:]) != 4 {
 		t.Fatal("bad star shard snapshot")
+	}
+}
+
+func TestCommonStarShardWire567(t *testing.T) {
+	var counts [12]uint32
+	counts[0] = 24
+	counts[11] = 12
+	for _, common := range []uint32{0, 4, 20, 9999} {
+		b := StarShardSnapshot567(counts, common)
+		if len(b) != 104 || binary.LittleEndian.Uint32(b[96:]) != 10415214 || binary.LittleEndian.Uint32(b[100:]) != common {
+			t.Fatal(common, b)
+		}
+		for i, n := range counts {
+			if binary.LittleEndian.Uint32(b[i*8:]) != 10415215+uint32(i) || binary.LittleEndian.Uint32(b[i*8+4:]) != n {
+				t.Fatal("common changed set balance")
+			}
+		}
 	}
 }

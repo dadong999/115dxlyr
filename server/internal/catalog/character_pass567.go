@@ -158,3 +158,17 @@ func passMissions567(cells []pvf.Token, tag string, stride int, kinds []string) 
 	}
 	return out, nil
 }
+
+// CharacterPassTicketAllowed567 limits the two source-proven current ticket
+// templates to their event's actual eligible career. Other products are not
+// categorized as a pass by their names or display flags.
+func CharacterPassTicketAllowed567(ticket uint32, job, growth, level byte) bool {
+	switch ticket {
+	case 490719450:
+		return job == 17 && growth == 1 && level >= 1
+	case 490719451:
+		return job == 14 && growth == 5 && level >= 1
+	default:
+		return true
+	}
+}

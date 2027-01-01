@@ -1,6 +1,7 @@
 package gamewire
 
 import (
+	"dnflocal/internal/catalog"
 	"encoding/binary"
 	"fmt"
 )
@@ -46,6 +47,15 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 			// Do not clear them from the stored state or the inventory row.
 			if !creature && !row.TableTypeAtMostEleven &&
 				(i == 123 && value == 0x80 || i == 187 && value == 0x02) {
+				continue
+			}
+			// Native C2259 adjustment (+c5) has a verified compact 56.7 mapping
+			// below. Validate current (non-migrated) rows by the actual authored
+			// template and slot classification instead of treating them as legacy.
+			if i == 0xc5 && !creature && !row.TableTypeAtMostEleven &&
+				row.NativeAwakeningAllowed &&
+				(slot == 12 || slot >= 14 && slot <= 23 || slot == 25 || slot >= 38 && slot <= 48) &&
+				catalog.EquipmentAwakeningLevelAllowed567(template, value) {
 				continue
 			}
 			// The full NOTI14 row and item_growth still contain the original bytes.

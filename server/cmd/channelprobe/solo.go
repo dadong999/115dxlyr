@@ -243,13 +243,15 @@ func (s *soloRun) pay(now time.Time, town *world.Session, role *characters.Role,
 	return updates, nil
 }
 
-func (s *soloRun) settle(now time.Time, town *world.Session, content uint16, limit int, rewards []catalog.RaidReward) (bool, error) {
+// Only the 56.7.15 settlement path refreshes bag and shard balances.
+// Older clients continue to receive their existing mail notification.
+func (s *soloRun) settle(now time.Time, town *world.Session, content uint16, limit int, rewards []catalog.RaidReward, direct bool) (bool, error) {
 	return s.settleRoll(now, town, content, limit, func(roll func(uint64) uint64) ([]catalog.RaidReward, error) {
 		return catalog.RollRaidRewards(rewards, roll)
-	})
+	}, direct)
 }
 
-func (s *soloRun) settleRoll(now time.Time, town *world.Session, content uint16, limit int, draw func(func(uint64) uint64) ([]catalog.RaidReward, error)) (bool, error) {
+func (s *soloRun) settleRoll(now time.Time, town *world.Session, content uint16, limit int, draw func(func(uint64) uint64) ([]catalog.RaidReward, error), direct ...bool) (bool, error) {
 	if s.key == "" || s.content != content || town == nil || town.Store == nil || s.owner != town.Role.ID {
 		return false, fmt.Errorf("solo settlement mismatch")
 	}
@@ -263,6 +265,9 @@ func (s *soloRun) settleRoll(now time.Time, town *world.Session, content uint16,
 			return false, err
 		}
 	}
+	if len(direct) > 0 && direct[0] {
+		return town.Store.SettleSoloDirect(context.Background(), s.owner, s.key, content, soloWeek(now, content), limit, s.result)
+	}
 	return town.Store.SettleSolo(context.Background(), s.owner, s.key, content, soloWeek(now, content), limit, s.result)
 }
 
@@ -272,7 +277,7 @@ func soloNotice(actor uint16, message string) gamewire.RaidPacket {
 
 func soloFinished(actor uint16, reward bool) gamewire.RaidPacket {
 	if reward {
-		return soloNotice(actor, "通关成功，奖励已按脚本抽取，物品发到角色邮箱。")
+		return soloNotice(actor, "通关成功！奖励已发放，背包不足的部分可查看邮件。")
 	}
 	return soloNotice(actor, "通关成功，本周奖励次数已用完。")
 }
@@ -326,7 +331,7 @@ func (s *soloRun) arrival(m *raidSession) []gamewire.RaidPacket {
 	return []gamewire.RaidPacket{{ID: 571, Body: gamewire.MichaelaEntered(s.stages[s.stage].ID, actor)}}
 }
 
-func (s *soloRun) advance(now time.Time, m *raidSession, town *world.Session, current *tutorial.Session, pool []catalog.RaidReward) (*tutorial.Session, []gamewire.RaidPacket, error) {
+func (s *soloRun) advance(now time.Time, m *raidSession, town *world.Session, current *tutorial.Session, pool []catalog.RaidReward, direct bool) (*tutorial.Session, []gamewire.RaidPacket, error) {
 	if !s.cleared(current) || s.content != uint16(m.rule.Raid) || m.roster.State != 2 || town == nil || town.Role.ID != s.owner || m.roster.Actor != uint16(s.owner) {
 		return nil, nil, fmt.Errorf("unconfirmed raid stage")
 	}
@@ -335,7 +340,7 @@ func (s *soloRun) advance(now time.Time, m *raidSession, town *world.Session, cu
 		return nil, nil, fmt.Errorf("no active Diregie encounter")
 	}
 	if s.stage+1 == len(s.stages) {
-		earned, err := s.settle(now, town, s.content, soloLimit(m.rule.Raid), pool)
+		earned, err := s.settle(now, town, s.content, soloLimit(m.rule.Raid), pool, direct)
 		if err != nil {
 			return nil, nil, err
 		}

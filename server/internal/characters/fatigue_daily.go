@@ -119,6 +119,9 @@ func (s *Store) RefreshDailyFatigue(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
+	if e = s.syncBlackDiamondFatigue567(ctx, tx, now); e != nil {
+		return e
+	}
 	if e = expireDailyCashFatigue567(ctx, tx, today); e != nil {
 		return e
 	}

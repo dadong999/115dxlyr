@@ -3,6 +3,7 @@ package gamewire
 import (
 	"encoding/binary"
 	"fmt"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 type AwakenRequest567 struct {
@@ -25,4 +26,18 @@ func DecodeAwaken567(raw []byte) (AwakenRequest567, error) {
 		return r, fmt.Errorf("invalid awaken address")
 	}
 	return r, nil
+}
+
+// N488 native status notice uses the same zero-mode GBK length envelope
+// as RenameCooldownNotice567 and the historical equipment failure notice.
+func AwakeningFailureNotice567(text string) ([]byte, error) {
+	raw, e := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(text))
+	if e != nil {
+		return nil, e
+	}
+	if len(raw) == 0 || len(raw) > 256 {
+		return nil, fmt.Errorf("invalid awakening notice length")
+	}
+	b := binary.LittleEndian.AppendUint32([]byte{0}, uint32(len(raw)))
+	return append(b, raw...), nil
 }

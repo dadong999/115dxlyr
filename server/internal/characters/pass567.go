@@ -73,7 +73,8 @@ type PassResult567 struct {
 }
 
 var ErrPassRole567 = errors.New("请使用符合职业要求的角色绑定通行券")
-var ErrPassBound567 = errors.New("请使用已绑定的角色操作，达到30级后不能改绑")
+var ErrPassUnbound567 = errors.New("通行券尚未指定角色，请先主动绑定符合活动要求的职业角色")
+var ErrPassBound567 = errors.New("请使用已绑定的角色操作，指定后不可重新绑定")
 var ErrPassClaim567 = errors.New("通行券等级未达到要求或尚未开通尊享")
 
 func (s *Store) OpenPass567(ctx context.Context) error {
@@ -189,11 +190,21 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 	if st.Claimed[0]>>unlocked != 0 || st.Claimed[1]>>unlocked != 0 {
 		return out, errors.New("pass receipt above unlocked level")
 	}
-	if (a.Bind || (a.Activate && st.Role == 0)) && st.Role != role {
+	if a.Activate && !out.Eligible {
+		return out, ErrPassRole567
+	}
+	if (a.Activate || a.Claim) && st.Role == 0 {
+		return out, ErrPassUnbound567
+	}
+	if a.Activate && (a.Bind || st.Role != role) {
+		return out, ErrPassBound567
+	}
+	if a.Bind && st.Role != role {
 		if !out.Eligible {
 			return out, ErrPassRole567
 		}
-		if st.Role != 0 && p.Level(*st) >= int(p.ReselectLevel) {
+		// Current CN confirmation forbids reassignment; do not let chat bypass it.
+		if st.Role != 0 {
 			return out, ErrPassBound567
 		}
 		st.Role = role

@@ -100,11 +100,11 @@ func historyBoosterReward567(id uint32, e catalog.BoosterEntry, t *catalog.Upgra
 	return r, false, nil
 }
 
-func (h historyBoosters567) open(store *characters.Store, role characters.Role, slot uint16, id, count uint32, raid bool) (characters.Item, []characters.BoosterGranted, error) {
+func (h historyBoosters567) open(store *characters.Store, role characters.Role, slot uint16, id, count uint32, raid bool, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
 	b := h[id]
 	lo, hi, _ := characters.StackableSlotRange("[booster]")
-	if b == nil || store == nil || role.ID <= 0 || slot < lo || slot > hi || count < 1 || count > 100 || raid && b.NoRaid || int32(role.Level) < b.minLevel {
+	if b == nil || store == nil || role.ID <= 0 || slot < lo || slot > hi || !boosterBatchAllowed567(id, count, permits) || raid && b.NoRaid || int32(role.Level) < b.minLevel {
 		return empty, nil, fmt.Errorf("invalid historical booster request")
 	}
 	// Only these three professions have specific eligibility in this catalog.
@@ -116,21 +116,23 @@ func (h historyBoosters567) open(store *characters.Store, role characters.Role, 
 	if cost > uint64(^uint32(0)) {
 		return empty, nil, fmt.Errorf("booster material overflow")
 	}
-	use := characters.BoosterUse{
+	use := characters.BoosterUse{Batch: boosterBatchPermit567(permits),
 		Role: role.ID, Slot: slot, Template: id, Count: count, Material: b.Material, MaterialCount: uint32(cost),
 		Origin: fmt.Sprintf("history567:%d:%d:%d", role.ID, id, time.Now().UnixNano()),
 	}
-	for n := uint32(0); n < count; n++ {
-		for _, pool := range b.Pools {
-			pick, err := rollBooster(pool)
-			if err != nil {
-				return empty, nil, err
+	for _, batchPart := range boosterBatchChunks567(count, permits) {
+		for n := uint32(0); n < batchPart; n++ {
+			for _, pool := range b.Pools {
+				pick, err := rollBooster(pool)
+				if err != nil {
+					return empty, nil, err
+				}
+				reward, ok := b.rewards[pick]
+				if !ok {
+					return empty, nil, fmt.Errorf("missing historical booster reward")
+				}
+				use.Rewards = append(use.Rewards, reward)
 			}
-			reward, ok := b.rewards[pick]
-			if !ok {
-				return empty, nil, fmt.Errorf("missing historical booster reward")
-			}
-			use.Rewards = append(use.Rewards, reward)
 		}
 	}
 	return store.UseBooster(context.Background(), use)

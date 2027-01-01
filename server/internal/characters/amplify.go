@@ -80,6 +80,21 @@ func (s *Store) CommitEnhanceOnce(ctx context.Context, c EnhanceCommit) (Enhance
 		binary.LittleEndian.Uint32(c.TargetAfter[2:6]) != c.TargetTemplate {
 		return out, fmt.Errorf("enhance commit state template mismatch")
 	}
+	// The op205 mutation may change only reinforcement's low five bits
+	// and the amplification type/value. All remaining bytes, including
+	// expiration, forge, seals, enchantment and imported metadata, must survive.
+	for offset, before := range c.TargetBefore {
+		after := c.TargetAfter[offset]
+		if offset == 10 {
+			if before&0xe0 != after&0xe0 {
+				return out, fmt.Errorf("enhance commit changed reinforcement flags")
+			}
+		} else if offset < 19 || offset > 21 {
+			if before != after {
+				return out, fmt.Errorf("enhance commit changed unrelated equipment state at %d", offset)
+			}
+		}
+	}
 	if len(c.Response) != 32 {
 		return out, fmt.Errorf("enhance commit response must be 32 bytes")
 	}
@@ -106,9 +121,8 @@ func (s *Store) CommitEnhanceOnce(ctx context.Context, c EnhanceCommit) (Enhance
 	}
 
 	var targetTemplate uint32
-	var targetDurability uint16
-	e = tx.QueryRowContext(ctx, `SELECT template,durability FROM items WHERE id=? AND character_id=? AND space=? AND slot=?`,
-		c.TargetItemID, c.CharacterID, int(c.TargetSpace), int(c.TargetSlot)).Scan(&targetTemplate, &targetDurability)
+	e = tx.QueryRowContext(ctx, `SELECT template FROM items WHERE id=? AND character_id=? AND space=? AND slot=?`,
+		c.TargetItemID, c.CharacterID, int(c.TargetSpace), int(c.TargetSlot)).Scan(&targetTemplate)
 	if e == sql.ErrNoRows {
 		return out, fmt.Errorf("equipment target missing or moved before enhancement commit")
 	}
@@ -122,17 +136,12 @@ func (s *Store) CommitEnhanceOnce(ctx context.Context, c EnhanceCommit) (Enhance
 	var existingState []byte
 	e = tx.QueryRowContext(ctx, `SELECT state FROM item_growth WHERE item_id=? AND character_id=?`, c.TargetItemID, c.CharacterID).Scan(&existingState)
 	if e == nil {
-		// item_growth is keyed by the stable items.id, while the 212-byte
-		// row carries the live slot. A moved item can therefore have a stale
-		// slot in its stored blob; compare after overlaying the live identity
-		// columns so growth fields are still checked byte-for-byte.
-		if len(existingState) == 212 {
-			normalized := append([]byte(nil), existingState...)
-			binary.LittleEndian.PutUint16(normalized[0:2], c.TargetSlot)
-			binary.LittleEndian.PutUint32(normalized[2:6], c.TargetTemplate)
-			binary.LittleEndian.PutUint16(normalized[11:13], targetDurability)
-			existingState = normalized
-		}
+		// Items returns the complete, raw item_growth state. Compare that
+		// same snapshot without presentation overlays: moved items can have
+		// stale embedded slot/durability and migrated equipment can legitimately
+		// carry an authored nonzero value at [6:10] (observed 999999998).
+		// The live address/template was checked independently above. Do not
+		// normalize or discard any opaque state as part of amplification.
 		if len(existingState) != 212 || !bytes.Equal(existingState, c.TargetBefore) {
 			return out, fmt.Errorf("equipment state changed before enhancement commit")
 		}
@@ -195,8 +204,7 @@ func targetStateHasGrowth(state []byte) bool {
 	if len(state) != 212 {
 		return true
 	}
-	return binary.LittleEndian.Uint32(state[6:10]) != 0 ||
-		state[10]&0x1f != 0 ||
+	return state[10]&0x1f != 0 ||
 		binary.LittleEndian.Uint32(state[14:18]) != 0 ||
 		state[18] != 0 ||
 		state[19] != 0 ||

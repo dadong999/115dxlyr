@@ -318,9 +318,13 @@ func appendSpaceRow(b []byte, space byte, row SpaceRow, extraGate bool) []byte {
 // (见 appendSpaceRow)。所以**时装行(空间 1)在 NOTI13 与 NOTI14 里都是 224 字节**。
 type SpaceRow struct {
 	// Only trusted imported rows may use the legacy compact-display fallback.
-	LegacyImported     bool
-	AvatarLookTemplate uint32 // compact body appearance link; never serialized over the raw item record
-	Record             ItemRecord
+	LegacyImported bool
+	// NativeAwakeningAllowed is the source-verified C2259 eligibility of
+	// this saved worn template/slot/level, not a legacy-origin override.
+	// It is never serialized over the raw inventory record.
+	NativeAwakeningAllowed bool
+	AvatarLookTemplate     uint32 // compact body appearance link; never serialized over the raw item record
+	Record                 ItemRecord
 	// CreatureLevel is emitted after both skill pages of actor_detail.
 	// Inventory notifications themselves use only the key in Record[6:10].
 	CreatureLevel byte

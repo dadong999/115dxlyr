@@ -4,6 +4,7 @@ import (
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
+	"encoding/binary"
 )
 
 // itemByTemplate 由 main() 在装载目录之后装上实现。装在包级是因为"这一条行要不要带
@@ -108,6 +109,21 @@ func spaceRowsFor(items []characters.Item, space byte) []gamewire.SpaceRow {
 			CreatureLevel:         gamewire.CreatureLevel(item),
 			LegacyImported:        item.LegacyImported,
 			AvatarLookTemplate:    validMigratedAvatarLook(item),
+		}
+		if space == 3 && len(item.State) == 212 && binary.LittleEndian.Uint32(item.State[2:6]) == item.Template &&
+			row.Record[197] != 0 {
+			// A shop/listing resolver can omit source rarity (notably primers).
+			// This is the same complete native PVF equipment lookup required for
+			// oath set validation, installed on every 56.7 login service start.
+			lookup := itemByTemplate
+			if oathSet567.gear != nil {
+				lookup = oathSet567.gear.Item
+			}
+			if lookup != nil {
+				if def, ok := lookup(item.Template); ok && def.ID == item.Template {
+					row.NativeAwakeningAllowed = catalog.WornAwakeningAllowed567(def, item.Slot, row.Record[197])
+				}
+			}
 		}
 		if workshopDyeWire567 && space == 1 {
 			row.BlockB = item.AvatarAux

@@ -97,6 +97,8 @@ func TestReportedCharacter567Offline(t *testing.T) {
 	mailbox := func() int { m, e := store.PendingCNMail(ctx, r.ID, true); check(e); return len(m) }
 	old := mailbox()
 	command("通行券", "尚未绑定")
+	command("通行券 免费开通", "尚未指定")
+	command("通行券 绑定", "登录1/1")
 	command("通行券 免费开通", "尊享")
 	command("通行券 任务", "登录1/1")
 	command("通行券 全领", "共2封")

@@ -89,6 +89,9 @@ func stackPickup(ctx context.Context, tx *sql.Tx, role int64, template, count, l
 		return []Item{item}, nil
 	}
 	lo, hi := bounds[0], bounds[1]
+	if template == catalog.GuildCoinID {
+		lo, hi, _ = catalog.StackableSlotRange("[quest]")
+	}
 	if lo < 9 || hi < lo || hi > 360 {
 		return nil, fmt.Errorf("invalid source item bag range")
 	}

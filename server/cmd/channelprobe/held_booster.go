@@ -142,9 +142,9 @@ func heldBoosterGroups(box catalog.Item, job string) ([][]catalog.BoosterEntry, 
 	return groups, nil
 }
 
-func openHeldBooster(store *characters.Store, role characters.Role, slot uint16, count uint32, box catalog.Item, tickets *catalog.UpgradeTicketCatalog) (characters.Item, []characters.BoosterGranted, error) {
+func openHeldBooster(store *characters.Store, role characters.Role, slot uint16, count uint32, box catalog.Item, tickets *catalog.UpgradeTicketCatalog, permits ...characters.BoosterBatch567) (characters.Item, []characters.BoosterGranted, error) {
 	var empty characters.Item
-	if store == nil || role.ID <= 0 || tickets == nil || !tickets.Source.PermanentItems || !permanentItems || count == 0 || count > 100 || int32(role.Level) < box.MinimumLevel {
+	if store == nil || role.ID <= 0 || tickets == nil || !tickets.Source.PermanentItems || !permanentItems || !boosterBatchAllowed567(box.ID, count, permits) || int32(role.Level) < box.MinimumLevel {
 		return empty, nil, fmt.Errorf("invalid held booster request")
 	}
 	lo, hi, ok := characters.StackableSlotRange("[booster]")
@@ -167,7 +167,7 @@ func openHeldBooster(store *characters.Store, role characters.Role, slot uint16,
 		return empty, nil, e
 	}
 	if box.ID != 10417785 {
-		return openStackableGroups(store, role, slot, count, tickets, box, groups)
+		return openStackableGroups(store, role, slot, count, tickets, box, groups, permits...)
 	}
 	if count != 1 {
 		return empty, nil, fmt.Errorf("oath box opens one at a time")

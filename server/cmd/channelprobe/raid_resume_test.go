@@ -61,7 +61,7 @@ func TestRaidResumePaidRetreat(t *testing.T) {
 	if _, err := m.retreatSolo(scene, town, &run, 42, nil); err == nil || !scene.Active {
 		t.Fatal("retreated after clear")
 	}
-	scene, _, err = run.advance(now, &m, town, scene, nil)
+	scene, _, err = run.advance(now, &m, town, scene, nil, false)
 	if err != nil || run.stage != 1 {
 		t.Fatal("advance", err)
 	}
@@ -293,11 +293,11 @@ func TestRaidResumeCN(t *testing.T) {
 					}
 				}
 				prior := current
-				current, _, err = s.advance(now, &m, town, current, pool)
+				current, _, err = s.advance(now, &m, town, current, pool, false)
 				if err != nil {
 					t.Fatal(id, mode, i, err)
 				}
-				if _, _, err = s.advance(now, &m, town, prior, pool); err == nil {
+				if _, _, err = s.advance(now, &m, town, prior, pool, false); err == nil {
 					t.Fatal("replayed advance", id, mode, i)
 				}
 			}
