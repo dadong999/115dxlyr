@@ -166,6 +166,19 @@ const (
 	matureSelectionWeaponRegistration567 = 100 * time.Millisecond
 )
 
+func validSupplementalInventory567(space byte, body []byte) bool {
+	if len(body) < 3 || body[0] != space {
+		return false
+	}
+	if space == 47 {
+		// OddInventorySnapshot has no vault capacity. An empty inventory
+		// is exactly {47, 0, 0} and must still clear the prior role's rows.
+		rows := int(binary.LittleEndian.Uint16(body[1:3]))
+		return len(body) == 3+rows*len(gamewire.ItemRecord{})
+	}
+	return len(body) >= 5 // vault space, capacity and row count
+}
+
 // N13 always dispatches the native play-guide CHANGE_ITEM event, including
 // vault and odd inventory spaces. Stage44 captured rule 5 queued between
 // mode0 actor registration and mode1 physical weapon registration, before
@@ -186,7 +199,7 @@ func deferSelectionSupplementalInventory567(plan []entryPacket) ([]entryPacket, 
 			actorDetail = true
 		}
 		if space, ok := wanted[p.Name]; ok {
-			if seen[p.Name] || p.Kind != 0 || p.ID != 13 || len(p.Body) < 5 || p.Body[0] != space {
+			if seen[p.Name] || p.Kind != 0 || p.ID != 13 || !validSupplementalInventory567(space, p.Body) {
 				return nil, nil, fmt.Errorf("invalid supplemental selection inventory %s", p.Name)
 			}
 			seen[p.Name] = true

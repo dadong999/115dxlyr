@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"dnflocal/internal/characters"
+	"dnflocal/internal/gamewire"
 	"encoding/binary"
 	"testing"
 	"time"
@@ -79,12 +80,16 @@ func TestMatureSelectionHold567(t *testing.T) {
 }
 
 func TestMatureSelectionSupplementalInventory567(t *testing.T) {
+	odd, err := oddInventoryPacket567([]characters.Item{{Space: 47, Slot: 200, Template: 400410181}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := []entryPacket{
 		{"selection", 1, 4, []byte{1}},
 		{"actor_basic", 0, 2, []byte{0}},
-		{"personal_vault_initialized", 0, 13, []byte{2, 8, 1, 23, 0, 99}},
-		{"second_vault_initialized", 0, 13, []byte{49, 24, 0, 0, 0}},
-		{"odd_inventory_restored", 0, 13, []byte{47, 2, 0, 1, 0, 77}},
+		{"personal_vault_initialized", 0, 13, gamewire.VaultListCN(characters.VaultPage{Space: characters.VaultSpace, Capacity: 8})},
+		{"second_vault_initialized", 0, 13, gamewire.VaultListCN(characters.VaultPage{Space: characters.SecondVaultSpace, Capacity: 24})},
+		odd,
 		{"initial_skills", 0, 19, []byte{7}},
 		{"actor_detail", 0, 2, []byte{1}},
 		{"another_inventory", 0, 13, []byte{0, 0, 0, 0, 0}},
@@ -106,5 +111,34 @@ func TestMatureSelectionSupplementalInventory567(t *testing.T) {
 	wrong[3].Body = []byte{48, 24, 0, 0, 0}
 	if _, _, err = deferSelectionSupplementalInventory567(wrong); err == nil {
 		t.Fatal("invalid space accepted")
+	}
+}
+
+func TestMatureSelectionEmptyOddInventory567(t *testing.T) {
+	empty, err := oddInventoryPacket567(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := []entryPacket{{"actor_basic", 0, 2, nil}, empty, {"actor_detail", 0, 2, nil}}
+	rest, before, err := deferSelectionSupplementalInventory567(plan)
+	if err != nil || len(rest) != 2 || len(before) != 1 || !bytes.Equal(before[0].Body, []byte{47, 0, 0}) {
+		t.Fatalf("empty space 47 lost on selection: %v %v %v", rest, before, err)
+	}
+	for _, body := range [][]byte{nil, {47}, {47, 0}, {47, 1, 0}, {47, 1, 0, 0, 0}, {47, 0, 0, 0}, {49, 0, 0}} {
+		plan[1].Body = body
+		if _, _, err := deferSelectionSupplementalInventory567(plan); err == nil {
+			t.Fatalf("malformed odd snapshot accepted: %x", body)
+		}
+	}
+	for _, bad := range [][]entryPacket{
+		{empty, empty},
+		{{empty.Name, 1, 13, empty.Body}},
+		{{empty.Name, 0, 14, empty.Body}},
+		{{"personal_vault_initialized", 0, 13, []byte{2, 0, 0}}},
+		{{"second_vault_initialized", 0, 13, []byte{49, 0, 0}}},
+	} {
+		if _, _, err := deferSelectionSupplementalInventory567(bad); err == nil {
+			t.Fatalf("invalid supplemental inventory accepted: %v", bad)
+		}
 	}
 }
