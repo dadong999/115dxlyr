@@ -60,7 +60,11 @@ func paradoxBoardView567(ctx context.Context, s *characters.Store, r characters.
 		v[0], v[5], v[6] = 1, discover.Area, discover.Cell
 		frames = append(frames, entryPacket{"paradox_discovery", 0, 2845, v})
 	}
-	// Hunt, rental and combat are unavailable in this preview; no invented rewards.
-	frames = append(frames, entryPacket{"paradox_hunt_unavailable", 0, 2842, make([]byte, 16)}, entryPacket{"paradox_mercenary", 0, 2846, merc}, entryPacket{"paradox_bound_empty", 0, 2841, gamewire.ParadoxMercenaryEmptyBound567()})
+	// Hunting uses its own daily allowance; retain the native 50-region board.
+	hunt, e := s.ParadoxState(ctx, r.ID, time.Now())
+	if e != nil {
+		return b, nil, e
+	}
+	frames = append(frames, entryPacket{"paradox_hunt_quota", 0, 2842, gamewire.ParadoxHuntInfo(paradoxQuota(hunt))}, entryPacket{"paradox_mercenary", 0, 2846, merc}, entryPacket{"paradox_bound_empty", 0, 2841, gamewire.ParadoxMercenaryEmptyBound567()})
 	return b, frames, nil
 }

@@ -47,6 +47,16 @@ type WorldCatalog struct {
 
 func AreaKey(town, area uint32) string { return fmt.Sprintf("%d/%d", town, area) }
 
+// HomeTownMain / HomeTownLandmark 是家园(Dungeon & Life)的两张地图:
+// 136 主村落、150 地标(富饶之泉所在图)。对照 C# Cn115DungeonLife.IsHome。
+const (
+	HomeTownMain     uint32 = 136
+	HomeTownLandmark uint32 = 150
+)
+
+// IsHomeTown reports whether town is a Dungeon&Life home town (136/150).
+func IsHomeTown(town uint32) bool { return town == HomeTownMain || town == HomeTownLandmark }
+
 // EntryQuest also checks cached level-acceleration ranges. They only apply
 // to accelerated levelling, never to ordinary or Odyssey characters. Those
 // modes use MinimumLevel and OdysseyEnterLevel, respectively.

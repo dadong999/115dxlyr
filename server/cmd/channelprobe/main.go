@@ -77,13 +77,13 @@ func (s *entryInventorySyncCN) sendShards(role int64, counts [12]uint32, common 
 func main() {
 	// The desktop launcher passes all server options as flag/value pairs.
 	sortLock567 := flag.String("sort-lock-567", "false", "experimental old C705/C706 sort-lock byte96; default disabled")
-	equipmentUtility567 := flag.String("equipment-utility-567", "false", "experimental older C23 coupon repair/C1722 nonfusion inheritance/C2259 awakening; no current wire capture")
+	equipmentUtility567 := flag.String("equipment-utility-567", "false", "experimental older C23 coupon repair/C1722 nonfusion inheritance; no current wire capture")
 	destiny3Scalar567 := flag.String("native-destiny3-scalar-567", "false", "opt-in server scalar experiment for source-verified III combat/speed blessings; avoid native double application")
 	destiny3Life567 := flag.String("native-destiny3-life-567", "false", "opt-in standard C41 handling for III extra event lives, no regular coins")
 	legacyConfigMigration := flag.String("migrate-legacy-client-config-cn", "off", "run one-time original settings migration: off, hotkeys, or all (includes display)")
 	legacySkillLayoutMigration := flag.Bool("migrate-legacy-skill-layout-cn", false, "run one-time retained old skill slot migration")
 	legacyNativeComboMigration := flag.Bool("migrate-legacy-native-combo-cn", false, "run one-time original native preset migration")
-	paradoxPreview567 := flag.Bool("paradox-preview-567", false, "opt-in only source-backed paradox town board and discovery")
+	paradoxPreview567 := flag.Bool("paradox-preview-567", false, "enable source-backed paradox town board, discovery and hunts")
 	avatarPresetWire567 := flag.Bool("avatar-preset-567", false, "opt-in old source avatar preset wire")
 	npcFavorWire567 := flag.Bool("npc-favor-567", false, "opt-in source-backed C806 NPC favor and dye")
 	moodWire567 := flag.Bool("mood-567", false, "opt-in native mood selection and account unlock action262")
@@ -472,6 +472,12 @@ func main() {
 			inheritance567, loadErr = catalog.ImportInheritance567(archive)
 			if loadErr != nil {
 				panic(fmt.Sprintf("equipment inheritance source: %v", loadErr))
+			}
+		}
+		if login567 {
+			initWeiyangCatalog(archive, *scriptCache)
+			if weiyangItemsDB != nil {
+				defer weiyangItemsDB.Close()
 			}
 			awakening567, loadErr = catalog.LoadEquipmentAwaken567()
 			if loadErr != nil {
@@ -1860,6 +1866,14 @@ func main() {
 			panic(e)
 		}
 	}
+	var explorerRules *catalog.ExplorerCatalog
+	if login567 && pvfArchive != nil {
+		if rules, err := catalog.ImportExplorerCatalog(pvfArchive); err == nil {
+			explorerRules = rules
+		} else {
+			fmt.Fprintln(os.Stderr, "explorer bonuses unavailable:", err)
+		}
+	}
 	var explorerWalletRules *catalog.ExplorerWalletCatalog
 	if *explorerWalletOpt != "false" && *explorerWalletOpt != "true" || *explorerWalletOpt == "true" && !login567 {
 		panic("explorer wallets require matching 56.7.15")
@@ -2418,6 +2432,7 @@ func main() {
 					return openCeraPackage(store, itemNames, selected.ID, slot, template, upgradeTickets.StackableDef)
 				}
 				normalGate := false
+				var village dnlVisit
 				var trainingRoomGate *tutorial.Session
 				var petClockRole int64
 				var petClockSession string
@@ -4462,10 +4477,17 @@ func main() {
 					}
 					if state.BirthStage == "pending" {
 						position = characters.Position{Town: route.Town, Area: route.Area, X: route.X, Y: route.Y}
+					} else if login567 && dnlIsHomeTown(position.Town) {
+						position = dnlLoginPosition(position)
+						if err = store.SavePosition(context.Background(), r.ID, starter.Source.Checksum, position); err != nil {
+							event(map[string]any{"kind": "dnl_login_redirect_error", "error": err.Error()})
+							return false
+						}
 					} else if cn567 && position.Town == catalog.Destiny3Town {
 						// An imported save can predate removal of the event town.
 						position = rehome567(position, characters.Position{Town: route.Town, Area: route.Area, X: route.X, Y: route.Y})
 					}
+					village = dnlVisit{}
 					townSession = &world.Session{Catalog: &wc, Store: store, Role: r, Position: position}
 					if *weiyangSelectOpt == "true" && c.Type == 69 {
 						position = weiyangLanding
@@ -4998,6 +5020,11 @@ func main() {
 						return true
 					}) {
 						return false
+					}
+					if login567 && state.BirthStage == "complete" && *entryLimit == 0 && !townSession.Transient && position.Town == 38 {
+						if err := village.enter(dnlEntryEnv(store, &r, send, event), position.Town, time.Now()); err != nil {
+							event(map[string]any{"kind": "dnl_select_entry_error", "role": r.ID, "error": err.Error()})
+						}
 					}
 					if !collectBoxes567.sync(r.ID, send, event) {
 						return false
@@ -5937,7 +5964,14 @@ func main() {
 					if selected != nil && canSyncConquests(*selected) && weekly.owner == selected.ID {
 						panelAt = weekly.until
 					}
-					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, petTickAt, panelAt, corridor.deadline(), disguiseState.Until} {
+					if !village.deadline().IsZero() && !time.Now().Before(village.deadline()) {
+						if townSession == nil || selected == nil || selected.ID != village.role || townSession.Transient || townSession.Position.Town != village.town || normalGate || nextDungeon != nil || tutorialSession != nil && tutorialSession.Active {
+							village = dnlVisit{}
+						} else if err := village.refresh(dnlEntryEnv(store, selected, send, event), time.Now()); err != nil {
+							event(map[string]any{"kind": "dnl_deferred_error", "role": selected.ID, "error": err.Error()})
+						}
+					}
+					for _, at := range []time.Time{village.deadline(), nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, petTickAt, panelAt, corridor.deadline(), disguiseState.Until} {
 						if !at.IsZero() && (deadline.IsZero() || at.Before(deadline)) {
 							deadline = at
 						}
@@ -6145,6 +6179,9 @@ func main() {
 					frame, e := frames.Read(conn)
 					if e != nil {
 						if ne, ok := e.(net.Error); ok && ne.Timeout() {
+							if at := village.deadline(); !at.IsZero() && !time.Now().Before(at) {
+								continue
+							}
 							if at := corridor.deadline(); !at.IsZero() && !time.Now().Before(at) {
 								continue
 							}
@@ -6332,6 +6369,14 @@ func main() {
 					if *paradoxPreview567 && c.Type == world.ParadoxChannel567 && selected != nil && frame.Kind == 1 && frame.ID >= 2393 && frame.ID <= 2399 {
 						if townSession == nil || !townSession.Transient || townSession.Position.Town != 238 || townSession.Position.Area > 1 || normalGate || selectorReturnPending || landingPending || nextDungeon != nil || (tutorialSession != nil && tutorialSession.Active) || selected.Level < 115 {
 							if send(1, frame.ID, []byte{0, 22, 0}) != nil {
+								return
+							}
+							continue
+						}
+						if frame.ID == 2399 {
+							env := compatOpEnv{store: store, role: selected, send: send, event: event, plain: plain, raw: frame.Raw, op: frame.ID, session: base, seq: cn115Sequence(frame.Raw)}
+							if err := paradoxHunt(env); err != nil {
+								event(map[string]any{"kind": "paradox_hunt_error", "error": err.Error()})
 								return
 							}
 							continue
@@ -8175,6 +8220,9 @@ func main() {
 						}
 						if login567 && frame.Kind == 1 && frame.ID == 35 && !townActivationConfirmed && !townSession.Transient && townSession.Role.ID == selected.ID {
 							townActivationConfirmed = true
+							if err := sendAchievementLoginSync(compatOpEnv{store: store, role: selected, send: send, event: event}); err != nil {
+								return
+							}
 							event(map[string]any{"kind": "town_activation_confirmed_567", "role": selected.ID, "selector_pending": selectorReturnPending})
 							if oathRules != nil && !sendOath(selected.ID, nil) {
 								return
@@ -8188,6 +8236,11 @@ func main() {
 								if e != nil || send(0, 2, visible) != nil {
 									return
 								}
+							}
+						}
+						if login567 && frame.Kind == 1 && !townSession.Transient && len(deferredBirth) == 0 && townSession.Role.ID == selected.ID && !normalGate && nextDungeon == nil {
+							if err := village.arrive(dnlEntryEnv(store, selected, send, event), townSession.Position, frame.ID, plain, time.Now()); err != nil {
+								event(map[string]any{"kind": "dnl_arrival_error", "role": selected.ID, "error": err.Error()})
 							}
 						}
 						if login567 && frame.ID == 36 && play.firstGate(townSession) && !arrive567() {
@@ -11390,7 +11443,7 @@ func main() {
 						event(map[string]any{"kind": "sort_lock_saved", "role": selected.ID, "command": frame.ID, "space": space, "slot": slot})
 						continue
 					}
-					if login567 && *equipmentUtility567 == "true" && selected != nil && frame.Kind == 1 && (frame.ID == 23 || frame.ID == 1722 || frame.ID == 2259) {
+					if login567 && selected != nil && frame.Kind == 1 && (frame.ID == 2259 || *equipmentUtility567 == "true" && (frame.ID == 23 || frame.ID == 1722)) {
 						inTown := townSession != nil && !normalGate && !selectorReturnPending && !landingPending && nextDungeon == nil && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active)
 						var outcome characters.EnhanceResult
 						var err error
@@ -11405,7 +11458,7 @@ func main() {
 						} else if frame.ID == 1722 {
 							outcome, err = processInheritance567(context.Background(), store, *selected, starter, pvfEquipment, inheritance567, plain, seq)
 						} else {
-							outcome, err = processAwaken567(context.Background(), store, *selected, pvfEquipment, awakening567, plain, seq)
+							outcome, err = processAwaken567(context.Background(), store, *selected, pvfEquipment, awakening567, plain, seq, base)
 						}
 						if err != nil {
 							event(map[string]any{"kind": "equipment_utility_rejected", "role": selected.ID, "command": frame.ID, "error": err.Error()})
@@ -11433,7 +11486,7 @@ func main() {
 							// target before S2259, never the stale request row.
 							awakeReq, _ = gamewire.DecodeAwaken567(plain)
 							if current, e := store.Items(context.Background(), selected.ID); e == nil {
-								if item, ok := findSlotItem(current, awakeReq.Space, awakeReq.Slot); ok && item.ID > 0 && item.Template == awakeReq.Result {
+								if item, ok := findSlotItem(current, awakeReq.Space, awakeReq.Slot); ok && item.ID > 0 && (awakeReq.Reset || item.Template == awakeReq.Result) {
 									for _, row := range spaceRowsFor([]characters.Item{item}, awakeReq.Space) {
 										if send(0, 14, gamewire.SpaceItemUpdate(awakeReq.Space, []gamewire.SpaceRow{row})) != nil {
 											return
@@ -14032,6 +14085,7 @@ func main() {
 						oldCompleted, oldFatigue := tutorialSession.Completed, tutorialSession.FatigueUsed
 						conquestDeath := frame.ID == 39 && conquest.scene == tutorialSession && !tutorialSession.Dead[conquestActor(plain)]
 						tutorialSession.GuildProgressRules = guildProgressRules
+						tutorialSession.ExplorerRules = explorerRules
 						packets, err := tutorialSession.Handle(frame.ID, plain)
 						if err != nil {
 							event(map[string]any{"kind": "tutorial_request_rejected", "command": frame.ID, "error": err.Error()})
@@ -14241,6 +14295,20 @@ func main() {
 								event(map[string]any{"kind": "birth_after_loading", "name": p.Name, "command": p.ID, "plain_bytes": len(p.Body)})
 							}
 							deferredBirth = nil
+						}
+					}
+					// Only handle additional town operations after native 56.7.15 routes.
+					if login567 && logged && selected != nil && frame.Kind == 1 && townSession != nil && townSession.Role.ID == selected.ID && len(deferredBirth) == 0 && !normalGate && !selectorReturnPending && !landingPending && nextDungeon == nil && (tutorialSession == nil || !tutorialSession.Active) && cn115TownOperation(frame.ID, townSession.Position.Town, townSession.Transient, uint32(c.Type)) {
+						env := compatOpEnv{store: store, role: selected, send: send, event: event, plain: plain, raw: frame.Raw, op: frame.ID, seq: cn115Sequence(frame.Raw), session: base}
+						env.itemInfo = func(id uint32) (string, bool, uint32, bool) {
+							def, ok := catalogItem(id)
+							return def.Kind, def.Stackable, def.StackLimit, ok
+						}
+						if handled, err := cn115OpsDispatch(env); handled {
+							if err != nil {
+								event(map[string]any{"kind": "cn115_handler_error", "command": frame.ID, "role": selected.ID, "error": err.Error()})
+							}
+							continue
 						}
 					}
 					if questSession != nil && questSession.Dirty {

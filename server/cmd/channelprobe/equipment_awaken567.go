@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
@@ -12,7 +13,7 @@ import (
 	"strings"
 )
 
-func processAwaken567(ctx context.Context, store *characters.Store, role characters.Role, eq *catalog.PVFEquipmentLookup, rules catalog.EquipmentAwaken567, raw []byte, seq uint16) (characters.EnhanceResult, error) {
+func processAwaken567(ctx context.Context, store *characters.Store, role characters.Role, eq *catalog.PVFEquipmentLookup, rules catalog.EquipmentAwaken567, raw []byte, seq uint16, session string) (characters.EnhanceResult, error) {
 	var zero characters.EnhanceResult
 	req, err := gamewire.DecodeAwaken567(raw)
 	if err != nil {
@@ -21,7 +22,14 @@ func processAwaken567(ctx context.Context, store *characters.Store, role charact
 	if eq == nil {
 		return zero, fmt.Errorf("awakening equipment source unavailable")
 	}
-	key, hash := utilityIdentity567(role.ID, 2259, seq, raw)
+	// The 16-bit command sequence restarts on login. Scope the receipt
+	// to the connection and compare the payload separately on retries.
+	if session == "" {
+		return zero, fmt.Errorf("missing awakening session")
+	}
+	key := fmt.Sprintf("utility:%d:2259:%s:%d", role.ID, session, seq)
+	digest := sha256.Sum256(raw)
+	hash := digest[:]
 	if resp, found, err := store.LookupItemUseReplay(ctx, role.ID, key, hash); err != nil || found {
 		return characters.EnhanceResult{Response: resp, Replayed: found}, err
 	}
@@ -36,6 +44,15 @@ func processAwaken567(ctx context.Context, store *characters.Store, role charact
 	source, ok := eq.Item(target.Template)
 	if !ok {
 		return zero, fmt.Errorf("unknown awakening template")
+	}
+	if req.Reset {
+		state := bytes.Clone(target.State)
+		state[197] = 0
+		return store.CommitEquipUtility567(ctx, characters.EquipUtilityCommit567{
+			Role: role.ID, Key: key, Hash: hash, Response: []byte{1, 0, 0, 0, 0, 0, 0, 0},
+			Mode: "awake-reset", AwakenRules: rules,
+			Changes: []characters.EquipUtilityChange567{{Before: target, NewDurability: target.Durability, State: state}},
+		})
 	}
 	quote, err := rules.Quote(target.Template, target.State[197], req.Group)
 	if err != nil {
@@ -71,10 +88,6 @@ func processAwaken567(ctx context.Context, store *characters.Store, role charact
 	if gold < quote.Cost[0] {
 		return zero, fmt.Errorf("insufficient awakening gold")
 	}
-	sharedRows, _, err := store.SharedMaterialRows(ctx, role.ID)
-	if err != nil {
-		return zero, err
-	}
 	var mats []characters.StackableDelta
 	var shared []characters.EquipUtilitySharedDelta567
 	var event []characters.EquipUtilityEventDelta567
@@ -82,21 +95,18 @@ func processAwaken567(ctx context.Context, store *characters.Store, role charact
 		if item == 0 || amount == 0 {
 			continue
 		}
-		if _, ok := catalog.SharedMaterialSlot(item); ok {
-			found := false
-			for _, row := range sharedRows {
-				if row.Template == item && row.Space == catalog.SharedMaterialSpace {
-					if row.Quantity < amount {
-						return zero, fmt.Errorf("insufficient shared awakening material")
-					}
-					shared = append(shared, characters.EquipUtilitySharedDelta567{Template: item, Before: row.Quantity, Cost: amount})
-					found = true
-					break
-				}
+		if slot, ok := catalog.SharedMaterialSlot(item); ok {
+			// Read the same per-account ledger used by the material display.
+			// A native owner with zero stock never falls back to a legacy copy.
+			balances, err := store.SharedMaterialsCN(ctx, role.ID)
+			if err != nil {
+				return zero, err
 			}
-			if !found {
-				return zero, fmt.Errorf("shared awakening ledger has no material")
+			before := balances[slot-characters.FirstSharedMaterialSlotCN]
+			if before < amount {
+				return zero, fmt.Errorf("insufficient shared awakening material")
 			}
+			shared = append(shared, characters.EquipUtilitySharedDelta567{Template: item, Before: before, Cost: amount})
 			continue
 		}
 		if item == catalog.RadiantSoul567 {

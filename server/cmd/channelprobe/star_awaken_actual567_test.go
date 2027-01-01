@@ -123,7 +123,7 @@ func TestStarAwakenActualAccountInventory567(t *testing.T) {
 		}
 	}
 	// The other account owns an identical stone but has no materials: no gold or equipment mutation.
-	if _, e = processAwaken567(ctx, s, roles[2], eq, rules, body, 1); e == nil {
+	if _, e = processAwaken567(ctx, s, roles[2], eq, rules, body, 1, "first"); e == nil {
 		t.Fatal("foreign account used materials")
 	}
 	verify(2, 0)
@@ -136,20 +136,20 @@ func TestStarAwakenActualAccountInventory567(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		verify(i, 0)
 		for lev := byte(1); lev <= 3; lev++ {
-			out, e := processAwaken567(ctx, s, roles[i], eq, rules, body, uint16(lev))
+			out, e := processAwaken567(ctx, s, roles[i], eq, rules, body, uint16(lev), "first")
 			ck(e)
 			if out.Response[0] != 1 {
 				t.Fatal(out)
 			}
 			left -= 100
 			verify(i, lev)
-			again, e := processAwaken567(ctx, s, roles[i], eq, rules, body, uint16(lev))
+			again, e := processAwaken567(ctx, s, roles[i], eq, rules, body, uint16(lev), "first")
 			ck(e)
 			if !again.Replayed || count(0) != left || count(1) != left || count(2) != 0 {
 				t.Fatal("duplicate/cross-account debit")
 			}
 		}
-		if _, e = processAwaken567(ctx, s, roles[i], eq, rules, body, 4); e == nil {
+		if _, e = processAwaken567(ctx, s, roles[i], eq, rules, body, 4, "first"); e == nil {
 			t.Fatal("terminal stone accepted")
 		}
 		gold, e := s.Gold(ctx, roles[i].ID)
@@ -158,4 +158,35 @@ func TestStarAwakenActualAccountInventory567(t *testing.T) {
 			t.Fatal("gold count", gold)
 		}
 	}
+	// Reset is a native C2259 operation with two -1 preview sentinels.
+	// A previously used sequence must not cancel a new login's request.
+	reset := bytes.Clone(body)
+	reset[1] = 1
+	binary.LittleEndian.PutUint32(reset[2:], 0xffffffff)
+	binary.LittleEndian.PutUint32(reset[9:], 0xffffffff)
+	if _, e = processAwaken567(ctx, s, roles[0], eq, rules, reset, 1, "first"); e == nil {
+		t.Fatal("accepted a conflicting packet for the same receipt")
+	}
+	for _, replay := range []bool{false, true} {
+		out, err := processAwaken567(ctx, s, roles[0], eq, rules, reset, 1, "second")
+		ck(err)
+		if out.Replayed != replay || count(0) != left+300 || count(1) != left+300 || count(2) != 0 {
+			t.Fatal("reset refunded incorrectly", out, count(0))
+		}
+		verify(0, 0)
+		verify(1, 3)
+	}
+	gold, e = s.Gold(ctx, roles[0].ID)
+	ck(e)
+	if gold != 600000 {
+		t.Fatal("reset changed gold", gold)
+	}
+	_, e = s.CollectGold(ctx, roles[0].ID, "tune-after-reset", 200000)
+	ck(e)
+	out, e := processAwaken567(ctx, s, roles[0], eq, rules, body, 1, "third")
+	ck(e)
+	if out.Replayed || count(0) != left+200 {
+		t.Fatal("new login reused first receipt", out)
+	}
+	verify(0, 1)
 }

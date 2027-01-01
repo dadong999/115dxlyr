@@ -67,23 +67,10 @@ func (s *Session) Settlement(id uint16, b []byte) ([]Packet, error) {
 		if e != nil {
 			return nil, e
 		}
-		clearXP := s.Store.CombatXP(context.Background(), s.Role, uint64(gain))
-		if gain > 0 && s.GuildProgressRules != nil && s.Normal && !s.Odyssey && !s.CinematicOnly && !s.Dungeon.NoExperience {
-			currentXP, err := s.Store.TotalExperience(context.Background(), s.Role)
-			if err != nil {
-				return nil, err
-			}
-			if capXP := s.Gameplay.ExperienceForLevel(115); currentXP < capXP {
-				bonus, err := s.Store.GuildClearExperiencePercent(context.Background(), s.Role, s.GuildProgressRules, time.Now())
-				if err != nil {
-					return nil, err
-				}
-				if bonus > 0 {
-					clearXP = min(clearXP+uint64(gain)*uint64(bonus)/100, capXP-currentXP)
-				}
-			}
+		gain, e = s.clearWithBenefits(context.Background(), gain)
+		if e != nil {
+			return nil, e
 		}
-		gain = uint32(min(clearXP, uint64(^uint32(0))))
 		key := fmt.Sprintf("tutorial-clear:%s:%d:%d", s.Gameplay.Source.Checksum, s.Role, s.Dungeon.ID)
 		if s.Normal {
 			key = fmt.Sprintf("dungeon-clear:%s:%d:%d:%s", s.Gameplay.Source.Checksum, s.Role, s.Dungeon.ID, s.Run)
@@ -95,7 +82,11 @@ func (s *Session) Settlement(id uint16, b []byte) ([]Packet, error) {
 			gain = 0
 			xp, e = s.Store.TotalExperience(context.Background(), s.Role)
 		} else {
-			xp, _, e = s.Store.AddExperience(context.Background(), s.Role, key, uint64(gain), s.Gameplay.Level)
+			var applied bool
+			xp, applied, e = s.Store.AddExperience(context.Background(), s.Role, key, uint64(gain), s.Gameplay.Level)
+			if e == nil && !applied && s.ExplorerRules != nil && s.Normal && s.Dungeon.QuestID == 0 {
+				gain, e = s.Store.RecordedClearGain(context.Background(), s.Role, key)
+			}
 		}
 		if e != nil {
 			return nil, e

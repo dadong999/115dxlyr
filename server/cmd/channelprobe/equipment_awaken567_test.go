@@ -108,13 +108,13 @@ func TestEquipmentAwaken567ActualShared(t *testing.T) {
 	binary.LittleEndian.PutUint16(req[7:], 9)
 	binary.LittleEndian.PutUint32(req[9:], 100201089)
 	for i := 0; i < 3; i++ {
-		res, e := processAwaken567(ctx, db, r, eq, rules, req, uint16(310+i))
+		res, e := processAwaken567(ctx, db, r, eq, rules, req, uint16(310+i), "fixture")
 		ck(e)
 		if res.Response[0] != 1 || res.Replayed {
 			t.Fatal("awakening receipt")
 		}
 	}
-	replay, e := processAwaken567(ctx, db, r, eq, rules, req, 312)
+	replay, e := processAwaken567(ctx, db, r, eq, rules, req, 312, "fixture")
 	ck(e)
 	if !replay.Replayed {
 		t.Fatal("awakening replay")
@@ -134,7 +134,7 @@ func TestEquipmentAwaken567ActualShared(t *testing.T) {
 		t.Fatal("awakening mutated unrelated state")
 	}
 	binary.LittleEndian.PutUint32(req[9:], 100201090)
-	res, e := processAwaken567(ctx, db, r, eq, rules, req, 313)
+	res, e := processAwaken567(ctx, db, r, eq, rules, req, 313, "fixture")
 	ck(e)
 	if res.Response[0] != 1 {
 		t.Fatal("promotion")

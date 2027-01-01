@@ -24,6 +24,7 @@ type Session struct {
 	QuestPreviewExperience uint32
 	QuestExperiencePreview func(uint16) (uint32, error)
 	GuildProgressRules     *catalog.GuildProgressRules
+	ExplorerRules          *catalog.ExplorerCatalog
 	CardTemplate           uint32
 	CardGold               uint32
 	CardClaimed            bool

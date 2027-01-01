@@ -422,6 +422,14 @@ func ParseChannelAdmissions(enterableRaw, detailsRaw []byte, rooms map[uint32]Ch
 				entries[typ] = entry
 			}
 		}
+		// C# PvfSpecialChannelCatalog.SupplementMissingMinimumLevelsFromCsDetails:
+		// 118(悖论迷宫)等房型只在 cs_channeldetails 声明等级门槛时补一条仅等级
+		// 的准入,其余字段保持缺省。
+		if _, ok := entries[typ]; typ == 118 && !ok {
+			if entry, ok := details[typ]; ok && entry.MinimumLevel != nil && *entry.MinimumLevel >= 1 {
+				entries[typ] = ChannelTownAdmission{ChannelType: typ, MinimumLevel: entry.MinimumLevel}
+			}
+		}
 		if entry, ok := entries[typ]; ok && entry.Town != 0 && entry.Town != room.Town {
 			return nil, fmt.Errorf("channel %d town %d disagrees with room town %d", typ, entry.Town, room.Town)
 		}

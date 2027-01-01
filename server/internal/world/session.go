@@ -51,30 +51,34 @@ func (s *Session) validatePosition(p characters.Position, origin *characters.Pos
 	if !ok {
 		return fmt.Errorf("unknown source area")
 	}
-	minimum := a.MinimumLevel
-	if s.Role.Mode == characters.CharacterModeOdyssey && a.OdysseyEnterLevel != 0 {
-		minimum = a.OdysseyEnterLevel
-	}
-	if uint32(s.Role.Level) < minimum {
-		return fmt.Errorf("destination level requires %d", minimum)
-	}
-	required, err := a.EntryQuest(s.Catalog.Source.Format)
-	if err != nil {
-		return err
-	}
-	if required != 0 {
-		source := s.Catalog.Source.Checksum
-		if s.Store == nil || s.Role.ID <= 0 || len(source) != 64 {
-			return fmt.Errorf("missing character or source for destination quest %d", required)
+	// 家园(136/150)对所有角色开放:不受 PVF [permission][need level] 与前置任务限制
+	// (源 PVF 家园主图标了 17 级,这里统一放开),仅保留可行走区/入口边界校验。
+	if !catalog.IsHomeTown(p.Town) {
+		minimum := a.MinimumLevel
+		if s.Role.Mode == characters.CharacterModeOdyssey && a.OdysseyEnterLevel != 0 {
+			minimum = a.OdysseyEnterLevel
 		}
-		quests, err := s.Store.Quests(context.Background(), s.Role.ID, source)
+		if uint32(s.Role.Level) < minimum {
+			return fmt.Errorf("destination level requires %d", minimum)
+		}
+		required, err := a.EntryQuest(s.Catalog.Source.Format)
 		if err != nil {
-			return fmt.Errorf("check destination quest %d: %w", required, err)
+			return err
 		}
-		if !slices.ContainsFunc(quests, func(q characters.QuestState) bool {
-			return q.ID == required && q.Status == "completed"
-		}) {
-			return fmt.Errorf("destination requires completed quest %d", required)
+		if required != 0 {
+			source := s.Catalog.Source.Checksum
+			if s.Store == nil || s.Role.ID <= 0 || len(source) != 64 {
+				return fmt.Errorf("missing character or source for destination quest %d", required)
+			}
+			quests, err := s.Store.Quests(context.Background(), s.Role.ID, source)
+			if err != nil {
+				return fmt.Errorf("check destination quest %d: %w", required, err)
+			}
+			if !slices.ContainsFunc(quests, func(q characters.QuestState) bool {
+				return q.ID == required && q.Status == "completed"
+			}) {
+				return fmt.Errorf("destination requires completed quest %d", required)
+			}
 		}
 	}
 	for _, r := range a.Walkable {
@@ -213,6 +217,11 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 			s.Catalog.Areas[catalog.AreaKey(r.Town, r.Area)].SeriaReturnWarp {
 			adjacent = true
 		}
+		// The home button is a direct town transfer without an authored portal.
+		// validateTransition still verifies the destination area and walkable bounds.
+		if !adjacent && !s.Transient && catalog.IsHomeTown(r.Town) && (src.SeriaReturnWarp || src.Kind == "[normal]") {
+			adjacent = true
+		}
 		if !adjacent && r.IsTeleportSelection() {
 			adjacent = true
 		}
@@ -247,10 +256,30 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		if !adjacent {
 			return nil, fmt.Errorf("destination absent from source portals")
 		}
-		if s.Catalog.Areas[catalog.AreaKey(next.Town, next.Area)].SeriaReturnWarp {
-			old := s.Position
-			old.Return = nil
-			next.Return = &old
+		if catalog.IsHomeTown(next.Town) {
+			// 进入家园:返回锚点指向真正的来源村庄。从赛丽亚旅馆进入时沿用房间
+			// 已有的锚点(不要用旅馆/家园覆盖);没有锚点时退回艾尔文防线 38/0。
+			if !src.SeriaReturnWarp && !catalog.IsHomeTown(origin.Town) {
+				back := origin
+				back.Return = nil
+				next.Return = &back
+			} else if next.Return == nil || catalog.IsHomeTown(next.Return.Town) {
+				anchor := characters.Position{Town: 38, Area: 0, X: 1677, Y: 222}
+				next.Return = &anchor
+			}
+		} else if s.Catalog.Areas[catalog.AreaKey(next.Town, next.Area)].SeriaReturnWarp {
+			if catalog.IsHomeTown(s.Position.Town) {
+				// 从家园返回旅馆时不要把家园记为"上一村庄"(对照 C# PreviousVillageLocation),
+				// 保留进入家园前的锚点;缺失时退回艾尔文防线 38/0。
+				if next.Return == nil || catalog.IsHomeTown(next.Return.Town) {
+					anchor := characters.Position{Town: 38, Area: 0, X: 1677, Y: 222}
+					next.Return = &anchor
+				}
+			} else {
+				old := s.Position
+				old.Return = nil
+				next.Return = &old
+			}
 		}
 	} else {
 		return nil, fmt.Errorf("unknown town command")

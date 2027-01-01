@@ -3,9 +3,12 @@ package characters
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
+
+var ErrFatigueExhausted = errors.New("fatigue exhausted")
 
 // SpendFatigue records one source room charge once per run/room key. The
 // characters.fatigue column is the persisted limit used by the select packet;
@@ -24,6 +27,19 @@ func (s *Store) SpendFatigue(ctx context.Context, role int64, key string, amount
 		return
 	}
 	defer tx.Rollback()
+	used, limit, charged, err = s.spendFatigueTx(ctx, tx, role, key, amount)
+	if err == nil {
+		err = tx.Commit()
+		if err != nil {
+			charged = false
+		}
+	}
+	return
+}
+
+// spendFatigueTx lets a caller commit fatigue, creature XP and related rewards
+// as one transaction. Refresh the daily calendar before opening tx.
+func (s *Store) spendFatigueTx(ctx context.Context, tx *sql.Tx, role int64, key string, amount uint16) (used, limit uint16, charged bool, err error) {
 	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS fatigue_events(event_key TEXT PRIMARY KEY,character_id INTEGER NOT NULL,amount INTEGER NOT NULL)`); err != nil {
 		return
 	}
@@ -31,9 +47,6 @@ func (s *Store) SpendFatigue(ctx context.Context, role int64, key string, amount
 	err = tx.QueryRowContext(ctx, "SELECT amount FROM fatigue_events WHERE event_key=? AND character_id=?", key, role).Scan(&prior)
 	if err == nil {
 		err = tx.QueryRowContext(ctx, "SELECT fatigue_used,fatigue FROM characters WHERE id=?", role).Scan(&used, &limit)
-		if err == nil {
-			err = tx.Commit()
-		}
 		return
 	}
 	if err != sql.ErrNoRows {
@@ -44,7 +57,7 @@ func (s *Store) SpendFatigue(ctx context.Context, role int64, key string, amount
 		return
 	}
 	if uint32(used)+uint32(amount) > uint32(limit) {
-		err = fmt.Errorf("fatigue exhausted")
+		err = ErrFatigueExhausted
 		return
 	}
 	used += amount
@@ -57,7 +70,6 @@ func (s *Store) SpendFatigue(ctx context.Context, role int64, key string, amount
 	if err = s.grantCreatureExperienceTx(ctx, tx, role, amount); err != nil {
 		return
 	}
-	err = tx.Commit()
-	charged = err == nil
+	charged = true
 	return
 }

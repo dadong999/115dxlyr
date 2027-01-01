@@ -28,6 +28,7 @@ type EquipUtilityCommit567 struct {
 	Hash                 []byte
 	Response             []byte
 	Mode                 string
+	AwakenRules          catalog.EquipmentAwaken567
 	Changes              []EquipUtilityChange567
 	Materials            []StackableDelta
 	Shared               []EquipUtilitySharedDelta567
@@ -72,6 +73,7 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 		return result, fmt.Errorf("invalid utility receipt")
 	}
 	seen := map[int64]bool{}
+	var refunds map[uint32]uint32
 	for i, change := range c.Changes {
 		b := change.Before
 		if b.ID <= 0 || seen[b.ID] || b.Template == 0 || b.Quantity != 0 || (b.Space != 0 && b.Space != 3) || b.Slot > 32767 {
@@ -95,6 +97,21 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 				if !bytes.Equal(expected, change.State) {
 					return result, fmt.Errorf("repair would modify non-durability state")
 				}
+			}
+		case "awake-reset":
+			if len(c.Changes) != 1 || len(b.State) != 212 || b.State[13] != 0 || b.State[109] != 0 || b.State[197] == 0 ||
+				change.NewDurability != b.Durability || change.ResultTemplate != 0 || c.GoldCost != 0 || len(c.Materials)+len(c.Shared)+len(c.Event) != 0 {
+				return result, fmt.Errorf("invalid awakening reset")
+			}
+			expected := bytes.Clone(b.State)
+			expected[197] = 0
+			if !bytes.Equal(expected, change.State) {
+				return result, fmt.Errorf("reset would alter non-awakening state")
+			}
+			var err error
+			refunds, err = c.AwakenRules.RefundForPrimer567(b.Template, b.State[197])
+			if err != nil {
+				return result, err
 			}
 		case "awake":
 			if len(c.Changes) != 1 || len(b.State) != 212 || change.NewDurability != b.Durability || change.ResultTemplate == 0 || b.State[13] != 0 || b.State[109] != 0 || b.State[197] > 3 {
@@ -201,25 +218,18 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 			return result, fmt.Errorf("utility payment changed")
 		}
 	}
-	if len(c.Shared) > 0 {
-		account, active, err := sharedMaterialAccount(ctx, tx, c.Role)
+	for _, d := range c.Shared {
+		// The account owner selects exactly one ledger. Recheck it under
+		// the transaction so a zero native balance never spends legacy rows.
+		balance, active, err := sharedBalanceCN(ctx, tx, c.Role, d.Template)
 		if err != nil {
 			return result, err
 		}
-		if !active {
-			return result, fmt.Errorf("shared material ledger unavailable")
+		if !active || balance.Quantity != d.Before {
+			return result, fmt.Errorf("shared material balance changed or unavailable")
 		}
-		for _, d := range c.Shared {
-			balance, err := sharedMaterialBalance(ctx, tx, account, d.Template)
-			if err != nil {
-				return result, err
-			}
-			if balance != d.Before {
-				return result, fmt.Errorf("shared material balance changed")
-			}
-			if _, err = sharedMaterialChange(ctx, tx, account, d.Template, -int64(d.Cost)); err != nil {
-				return result, err
-			}
+		if err = debitSharedDeltaCN(ctx, tx, c.Role, StackableDelta{Slot: balance.Slot, Template: d.Template, Before: d.Before, After: d.Before - d.Cost}); err != nil {
+			return result, err
 		}
 	}
 	if len(c.Event) > 0 {
@@ -239,6 +249,33 @@ func (s *Store) CommitEquipUtility567(ctx context.Context, c EquipUtilityCommit5
 			}
 			if _, err = eventInventoryChange567(ctx, tx, account, d.Template, -int64(d.Cost)); err != nil {
 				return result, err
+			}
+		}
+	}
+	if len(refunds) > 0 {
+		// Use the same native account ledgers as the payment path (space 36
+		// and space 44). Ordinary refunds must fit an unlocked material slot.
+		used, err := usedBagSlots(ctx, tx, c.Role)
+		if err != nil {
+			return result, err
+		}
+		lo, hi, _ := catalog.StackableSlotRange("[material]")
+		for id, count := range refunds {
+			if id == 0 || count == 0 {
+				return result, fmt.Errorf("invalid awakening refund rule")
+			}
+			if _, shared := catalog.SharedMaterialSlot(id); shared {
+				_, active, err := creditSharedCN(ctx, tx, c.Role, id, count)
+				if err != nil {
+					return result, err
+				}
+				if !active {
+					return result, fmt.Errorf("shared awakening refund ledger unavailable")
+				}
+				continue
+			}
+			if _, err := placeStackable(ctx, tx, c.Role, id, count, 0, lo, hi, used); err != nil {
+				return result, fmt.Errorf("awakening refund: %w", err)
 			}
 		}
 	}
