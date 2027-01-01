@@ -186,8 +186,18 @@ func main() {
 	var armory *armoryCatalog
 	var disjointRules *catalog.CNDisjoint
 	var oathRules *catalog.OathSelections
+	var oathReinforce *catalog.OathReinforce567
 	var oathSeason catalog.OathSeason567
+	var emblemCat567 *catalog.Emblem567Catalog
+	var avatarDisj567 *catalog.AvatarDisjoint567Catalog
+	var avatarRecast567 *catalog.AvatarRecast567Catalog
+	var inheritCat567 *catalog.EquipmentInheritance567Catalog
 	var pvfArchive *pvf.Archive
+	var compatCubeCatalog *catalog.CubeContractCatalog
+	var compatFavorCatalog *catalog.NpcFavorCatalog
+	var compatAwakeningCatalog *catalog.EquipmentAwakeningCatalog
+	var cn115Cats cn115Catalogs
+	var buffSwap *buffSwapRuntime
 	var synopsisCatalog catalog.SynopsisCatalog
 	var channelTownTable *world.ChannelTownTable
 	if *pvfPath != "" || *scriptCache != "" {
@@ -261,12 +271,69 @@ func main() {
 			if loadErr != nil {
 				fmt.Fprintf(os.Stderr, "CN oath selection unavailable: %v\n", loadErr)
 			}
+			oathReinforce, loadErr = catalog.LoadOathReinforce567(archive)
+			if loadErr != nil {
+				fmt.Fprintf(os.Stderr, "CN oath reinforcement unavailable: %v\n", loadErr)
+				oathReinforce = nil
+			}
+			emblemCat567, loadErr = catalog.LoadEmblem567Catalog(archive)
+			if loadErr != nil {
+				fmt.Fprintf(os.Stderr, "CN emblem catalog unavailable: %v\n", loadErr)
+				emblemCat567 = nil
+			}
+			resonanceCat567, loadErr = catalog.LoadSymbolResonance567Catalog(archive)
+			if loadErr != nil {
+				fmt.Fprintf(os.Stderr, "CN symbol resonance catalog unavailable: %v\n", loadErr)
+				resonanceCat567 = nil
+			}
+			inheritCat567, loadErr = catalog.LoadEquipmentInheritance567Catalog(archive)
+			if loadErr != nil {
+				fmt.Fprintf(os.Stderr, "CN inheritance catalog unavailable: %v\n", loadErr)
+				inheritCat567 = nil
+			}
+			if emblemCat567 != nil {
+				avatarDisj567, loadErr = catalog.LoadAvatarDisjoint567Catalog(archive, emblemCat567)
+				if loadErr != nil {
+					fmt.Fprintf(os.Stderr, "CN avatar disjoint catalog unavailable: %v\n", loadErr)
+					avatarDisj567 = nil
+				}
+			}
+			avatarRecast567, loadErr = catalog.LoadAvatarRecast567Catalog(archive, tickets)
+			if loadErr != nil {
+				fmt.Fprintf(os.Stderr, "CN avatar recast catalog unavailable: %v\n", loadErr)
+				avatarRecast567 = nil
+			}
 		}
 		synopses, synopsisErr := catalog.ImportSynopsisCatalog(archive)
 		if synopsisErr != nil {
 			panic(fmt.Sprintf("import PVF synopsis catalog: %v", synopsisErr))
 		}
 		synopsisCatalog = synopses
+		if cc, ccErr := catalog.ImportCubeContractCatalog(archive); ccErr == nil {
+			compatCubeCatalog = cc
+		} else {
+			fmt.Fprintf(os.Stderr, "CN cube contract catalog unavailable: %v\n", ccErr)
+		}
+		if fc, fcErr := catalog.ImportNpcFavorCatalog(archive); fcErr == nil {
+			compatFavorCatalog = fc
+		} else {
+			fmt.Fprintf(os.Stderr, "CN NPC favor catalog unavailable: %v\n", fcErr)
+		}
+		if ac, acErr := catalog.ImportEquipmentAwakening(archive); acErr == nil {
+			compatAwakeningCatalog = ac
+		} else {
+			fmt.Fprintf(os.Stderr, "CN equipment awakening catalog unavailable: %v\n", acErr)
+		}
+		if cb, cbErr := catalog.ImportCollectBoxCatalog(archive); cbErr == nil {
+			cn115Cats.collectBox = cb
+		} else {
+			fmt.Fprintf(os.Stderr, "CN collect box catalog unavailable: %v\n", cbErr)
+		}
+		if em, emErr := catalog.ImportExpertMachineCatalog(archive); emErr == nil {
+			cn115Cats.expertMachine = em
+		} else {
+			fmt.Fprintf(os.Stderr, "CN expert machine catalog unavailable: %v\n", emErr)
+		}
 	}
 	if e = store.OpenGameplay(context.Background()); e != nil {
 		panic(e)
@@ -346,6 +413,13 @@ func main() {
 			panic(fmt.Sprintf("load channel town table: %v", tableErr))
 		}
 		channelTownTable = table
+		if rewards, rewardErr := catalog.LoadTitleEmotionRewards(pvfArchive); rewardErr == nil {
+			titleEmotionRewards = rewards
+			fmt.Fprintf(os.Stderr, "title emotion rewards ready: quests=%d emotions=%d\n", rewards.Count(), len(rewards.Emotions()))
+		} else {
+			fmt.Fprintf(os.Stderr, "title emotion rewards unavailable: %v\n", rewardErr)
+		}
+		initWeiyangCatalog(pvfArchive, *scriptCache)
 	}
 	qc, e := catalog.LoadQuests(*questPath)
 	if e != nil {
@@ -454,6 +528,14 @@ func main() {
 			if err = activities.install567(events567, &gameplay, upgradeTickets); err != nil {
 				panic(err)
 			}
+			var regular *catalog.PassEvent567
+			passPath := filepath.Join(filepath.Dir(*scriptCache), "pass-event-2763.json")
+			if loaded, perr := catalog.LoadPassEvent567(passPath); perr != nil {
+				fmt.Println("pass event 2763 catalog unavailable:", perr)
+			} else {
+				regular = loaded
+			}
+			initPassRuntime567(activities.passes567, regular, upgradeTickets)
 		}
 		armory.eventDiscount = true
 		gamewire.SetPermanentItems(permanentItems, gameplay.TimedItems)
@@ -616,6 +698,23 @@ func main() {
 	adventure, e := catalog.LoadAdventureCollection(*adventurePath, starter.Source.Checksum)
 	if e != nil {
 		panic(e)
+	}
+	var explorerState *explorerClub
+	if login567 && pvfArchive != nil {
+		explorerState, e = loadExplorerClub(pvfArchive, *adventurePath, starter.Source.Checksum, &gameplay)
+		if e != nil {
+			panic(fmt.Sprintf("explorer club: %v", e))
+		}
+		defer explorerState.Close()
+		// 冒险团等级福利的通关经验加成必须在结算时生效,因此在目录加载完成后
+		// 一次性注入到 tutorial 包(会话构造点分散,逐点注入容易遗漏)。
+		tutorial.SetExplorerClearPercent(tutorial.NewExplorerClearPercentResolver(explorerState.catalog))
+	}
+	if login567 && pvfArchive != nil && pvfEquipment != nil {
+		buffSwap, e = loadBuffSwapRuntime(pvfArchive, pvfEquipment)
+		if e != nil {
+			panic(fmt.Sprintf("buff swap catalog: %v", e))
+		}
 	}
 	shops, e := catalog.LoadShops(*shopPath, starter.Source.Checksum)
 	if e != nil {
@@ -1150,6 +1249,17 @@ func main() {
 				// 后出现)和 2.5 s 定时器,各补发一次穿戴列表;CMD35 路径保持不变。
 				entryCombatRefreshPending := false
 				var wornFallbackAt time.Time
+				// 家园入口状态:记录已下发的家园城镇与上次 C35 补发时间,
+				// 对齐 C# DungeonLifeStateCn115.VillageMark / SendVillageEntryOnTownReadyAsync。
+				var dnlEntryTown uint32
+				var dnlEntryC35At time.Time
+				// 切图进家园后的延迟补发时刻(C# ScheduleDnlOwnTownDeferredRefreshes:
+				// 切图后固定 2.5s / 6s / 11s 重发 OwnTown+农田), 在主循环超时里顺序执行。
+				var dnlRefreshDue []time.Time
+				// 入口包严格照 C# SendVillageEntryCoreAsync 的默认掩码(221..224)下发,
+				// 不再带 US225/227/230/231/232/233 这些默认不发的静态模板包。
+				const dnlSelectEntryEnabled = true
+				const dnlLiveEntryEnabled = true
 				// All equipment refreshes need the original unexpanded template,
 				// even when a CN town entry already sends its full equipment.
 				var actorDetailEntryBody []byte
@@ -1158,6 +1268,12 @@ func main() {
 				var avatarRowsAt time.Time
 				var avatarBagPending bool
 				dungeonWornRefreshPending := false
+				// 房间就绪(NOTI30)后主动补发外观的时刻表与 N30 时刻。
+				// 客户端在 N30 后会立刻自动发 C585 等请求(加载收尾尚未完成),
+				// 不能把这条请求当成"场景就绪"就把补发提前到 N30 后 10ms;
+				// 至少等 350ms 后才允许请求触发,否则按时刻表 400ms/1.2s/2.2s 补发。
+				var dungeonRefreshDue []time.Time
+				var dungeonReadyAt time.Time
 				var townSession *world.Session
 				var questSession *quest.Session
 				var skipGate storySkipGate
@@ -1267,7 +1383,11 @@ func main() {
 								if nodeErr != nil {
 									return nodeErr
 								}
-								if err = gamewire.SetActorDetailOath565(payload, choice); err != nil {
+								reinforce, rfErr := store.OathReinforceState567(context.Background(), selected.ID)
+								if rfErr != nil {
+									return rfErr
+								}
+								if err = gamewire.SetActorDetailOath565Reinforced(payload, choice, reinforce[:]); err != nil {
 									return err
 								}
 							}
@@ -1295,7 +1415,11 @@ func main() {
 							if err != nil {
 								return err
 							}
-							payload, err = withEmblems567(store, payload)
+							var starSymbols []byte
+							if selected != nil && resonanceCat567 != nil {
+								starSymbols = symbolSymbols567(compatOpEnv{store: store, role: selected, resonanceCat: resonanceCat567}, selected.ID)
+							}
+							payload, err = withEmblems567(store, payload, starSymbols)
 							if err != nil {
 								return err
 							}
@@ -1309,6 +1433,15 @@ func main() {
 							if err != nil {
 								return err
 							}
+						}
+					}
+					if kind == 0 && id == 2 && selected != nil && explorerState != nil && gamewire.IsEntry565ActorDetail(payload) {
+						if level, levelErr := explorerState.EffectLevel(context.Background(), store); levelErr != nil {
+							event(map[string]any{"kind": "explorer_effect_error", "role": selected.ID, "error": levelErr.Error()})
+						} else if patched, patchErr := gamewire.SetActorDetailExplorerLevel565(payload, level); patchErr != nil {
+							event(map[string]any{"kind": "explorer_effect_error", "role": selected.ID, "error": patchErr.Error()})
+						} else {
+							payload = patched
 						}
 					}
 					if kind == 0 && id == 13 && len(payload) >= 5 && payload[0] == 0 && selected != nil {
@@ -1347,7 +1480,7 @@ func main() {
 							return e
 						}
 						if packed {
-							wire = gamewire.PackedNotificationFrameCN(id, enc)
+							wire = gamewire.PackedNotificationFrameKindCN(kind, id, enc)
 						} else {
 							wire = gamewire.ServerFrame(kind, id, enc)
 						}
@@ -1363,9 +1496,14 @@ func main() {
 							artifactSession.leaveTown()
 						}
 						if kind == 0 && id == 30 {
-							// DNF-057:副本每个房间就绪(NOTI30)后同样补发一次穿戴列表,
-							// 在客户端就绪后的第一条副本请求时发送;用户在副本内仍见箭头。
+							// 副本每次切房间(NOTI30)客户端都会重置本地角色的 avatar 模型;
+							// 需要重发 N1437(avatar 源位置)+N2 外观+装备详情+场景状态 op3。
+							// 不再等客户端下一条请求(不操作就永远光着),N30 之后由主循环
+							// 定时器在 400ms / 1.4s 主动补发。
+							now := time.Now()
 							dungeonWornRefreshPending = true
+							dungeonReadyAt = now
+							dungeonRefreshDue = []time.Time{now.Add(400 * time.Millisecond), now.Add(1200 * time.Millisecond), now.Add(2200 * time.Millisecond)}
 						}
 						var roleID int64
 						if selected != nil {
@@ -1382,6 +1520,7 @@ func main() {
 				}
 				var materialRole int64
 				var materialBalances characters.MaterialBalancesCN
+				var materialInventory []characters.AccountInventoryItemCN
 				refreshMaterials := func() error {
 					if !cn56 || selected == nil {
 						return nil
@@ -1390,13 +1529,29 @@ func main() {
 					if err != nil {
 						return err
 					}
-					if selected.ID == materialRole && balances == materialBalances {
+					inventory, err := store.AccountInventoryCN(context.Background(), selected.ID)
+					if err != nil {
+						return err
+					}
+					sameInventory := len(inventory) == len(materialInventory)
+					if sameInventory {
+						for i := range inventory {
+							if inventory[i] != materialInventory[i] {
+								sameInventory = false
+								break
+							}
+						}
+					}
+					if selected.ID == materialRole && balances == materialBalances && sameInventory {
 						return nil
 					}
 					if err = writePacket(0, 13, gamewire.SharedMaterialListCN(balances)); err != nil {
 						return err
 					}
-					materialRole, materialBalances = selected.ID, balances
+					if err = writePacket(0, 13, gamewire.AccountInventoryListCN(inventory)); err != nil {
+						return err
+					}
+					materialRole, materialBalances, materialInventory = selected.ID, balances, inventory
 					return nil
 				}
 				send := func(kind byte, id uint16, payload []byte) error {
@@ -1538,10 +1693,13 @@ func main() {
 					normalGate = true
 					selectorReturnPending = false
 					dungeonWornRefreshPending = false
+					dungeonRefreshDue = nil
+					dungeonReadyAt = time.Time{}
 				}
 				clearSoloScene := func() {
 					tutorialSession = nil
 					normalGate, selectorReturnPending, dungeonWornRefreshPending = false, false, false
+					dungeonRefreshDue = nil
 					autoCardAt = time.Time{}
 				}
 				legionCamp := func() []gamewire.RaidPacket {
@@ -1567,7 +1725,7 @@ func main() {
 						if err != nil {
 							return send(0, 12, entryNotice(actor, err)) == nil
 						}
-						selected.Fame, _ = wornFame567(items, selected.Level)
+						selected.Fame, _ = roleFame567(store, selected.ID, items, selected.Level)
 						townSession.Role.Fame = selected.Fame
 					}
 					before, firstReward, wasPaid := conquest.scene, conquest.result == nil, conquest.paid
@@ -1616,6 +1774,18 @@ func main() {
 						}
 					}
 					event(map[string]any{"kind": "conquest_handled", "command": id, "role": selected.ID, "content": course.rule.Content, "phase": conquest.phase, "stage": conquest.stage, "paid": conquest.paid, "packets": len(packets)})
+					if id == 2285 && course.rule.Content == 37 && len(packets) >= 2 {
+						// C# order for Final Trial: start ack, entry counters
+						// (N1726/N537), then the N2867 run snapshot.
+						if !sendRaid(packets[:1]) {
+							return false
+						}
+						loadConquestPanel(*selected, now)
+						if !sendConquestPanel("run") {
+							return false
+						}
+						return sendRaid(packets[1:])
+					}
 					if !wasPaid && conquest.paid || firstReward && conquest.result != nil {
 						loadConquestPanel(*selected, now)
 						if !sendConquestPanel("run") {
@@ -1643,11 +1813,12 @@ func main() {
 						if err != nil {
 							return send(0, 12, entryNotice(uint16(role.ID), err)) == nil
 						}
-						role.Fame, _ = wornFame567(items, role.Level)
+						role.Fame, _ = roleFame567(store, role.ID, items, role.Level)
 						selected.Fame, townSession.Role.Fame = role.Fame, role.Fame
 					}
 					legion.server, legion.channel = byte(c.ServerID), byte(c.ChannelID)
 					var refreshQuests bool
+					var seasonPackets []gamewire.RaidPacket
 					ops := legionOps{
 						gate: func() bool {
 							scene := tutorialSession
@@ -1705,6 +1876,19 @@ func main() {
 							if err == nil {
 								activity.groupClear(run.key, false, true, role.Fame, uint32(rule.Content))
 								event(map[string]any{"kind": "legion_settled", "difficulty": rule.Difficulty, "role": role.ID, "content": rule.Content, "reward": earned, "quest_progress": refreshQuests})
+								if login567 {
+									outcome, seasonErr := seasonRaidClear567(context.Background(), store, oathSeason, role, uint32(rule.Content), rule.Difficulty, run.key, time.Now())
+									if seasonErr != nil {
+										event(map[string]any{"kind": "season_legion_clear_error", "role": role.ID, "content": rule.Content, "error": seasonErr.Error()})
+									} else if outcome.Applied {
+										if notify, notifyErr := storedOathEntry567(store, oathSeason, role.Level); notifyErr != nil {
+											event(map[string]any{"kind": "season_notify_error", "role": role.ID, "error": notifyErr.Error()})
+										} else {
+											seasonPackets = append(seasonPackets, notify...)
+										}
+										event(map[string]any{"kind": "season_legion_cleared", "role": role.ID, "content": outcome.SourceID, "difficulty": rule.Difficulty, "source_type": outcome.SourceType, "base": outcome.Base, "ratio": outcome.Ratio, "gain": outcome.Gain, "experience": outcome.Experience})
+									}
+								}
 							}
 							return earned, err
 						},
@@ -1728,6 +1912,9 @@ func main() {
 						return send(0, 12, entryNotice(uint16(role.ID), err)) == nil
 					}
 					event(map[string]any{"kind": "legion_handled", "command": id, "role": role.ID, "content": legion.content, "phase": legion.view.Phase, "step": legion.step, "retries": legion.view.Retries, "waiting_retry": legion.retryPending, "paid": legion.paid, "packets": len(packets)})
+					if len(seasonPackets) > 0 {
+						packets = append(packets, seasonPackets...)
+					}
 					if !sendRaid(packets) {
 						return false
 					}
@@ -1934,6 +2121,11 @@ func main() {
 					if selected == nil {
 						return true
 					}
+					if repaired, repairErr := store.RepairAvatarLinks(context.Background(), selected.ID, avatarRuleFor(pvfEquipment)); repairErr != nil {
+						event(map[string]any{"kind": "avatar_link_repair_error", "role": selected.ID, "error": repairErr.Error()})
+					} else if repaired > 0 {
+						event(map[string]any{"kind": "avatar_links_repaired", "role": selected.ID, "count": repaired, "reason": reason})
+					}
 					items, err := store.Items(context.Background(), selected.ID)
 					if err != nil {
 						event(map[string]any{"kind": "worn_refresh_error", "error": err.Error(), "reason": reason})
@@ -1954,8 +2146,44 @@ func main() {
 					}
 					// Build all body objects before NOTI14 re-registers the comparison
 					// table. Its space-3 branch cannot create missing avatar slots.
-					if !refreshActorDetail(reason+"_actor_detail", items, selected.ID, false) {
+					// Entering a dungeon resets the client's actor appearance. C#
+					// Inventory.RefreshAsync sends avatar source positions (N1437),
+					// then the N2 appearance frame (build appearance), then the N2
+					// stats frame. Republishing only the stats body left the whole
+					// avatar/equipment visual empty inside the instance (naked).
+					if reason == "worn_refreshed_after_dungeon_room_ready" && cn56 && selected != nil {
+						// 进副本后本地角色是按 1437(装扮部件→装扮栏格位)到装扮栏列表里
+						// 取实际时装外观的;先把空间 1 列表重发一次,再发 1437 与 N2 外观,
+						// 避免客户端在副本场景里拿不到装扮栏内的外观源。
+						avatarBag := avatarInventorySnapshotCN(items)
+						if send(avatarBag.Kind, avatarBag.ID, avatarBag.Body) != nil {
+							return false
+						}
+						if pos := gamewire.AvatarSourcePositions(items, false); pos != nil && send(0, 1437, pos) != nil {
+							return false
+						}
+						if basic, basicErr := gamewire.UserInfoBasic565WithEquipment(uint16(selected.ID), selected.Name, selected.Profession, selected.PackedGrowth(), selected.Level, items); basicErr != nil {
+							event(map[string]any{"kind": "actor_appearance_refresh_error", "role": selected.ID, "reason": reason, "error": basicErr.Error()})
+						} else if len(basic) > 0 {
+							if send(0, 2, basic) != nil {
+								return false
+							}
+							event(map[string]any{"kind": "actor_appearance_refreshed", "role": selected.ID, "reason": reason, "plain_bytes": len(basic)})
+						}
+					}
+					forceDetail := reason == "worn_refreshed_after_dungeon_room_ready"
+					if !refreshActorDetail(reason+"_actor_detail", items, selected.ID, forceDetail) {
 						return false
+					}
+					// C# Cn115Inventory.BuildRefresh 在副本内会多带一帧 op3
+					// (UserStateCn115.Scene: [1, actor, 1, 0...]),RefreshAsync 在
+					// stats 帧之后立刻下发;客户端收到它才按"场景内"状态重新应用
+					// 刚刷新的角色模型。之前漏了这一帧,进副本仍是裸体。
+					if reason == "worn_refreshed_after_dungeon_room_ready" && cn56 && selected != nil && selected.ID > 0 && selected.ID <= 0xffff {
+						if send(0, 3, gamewire.UserStateSceneCN(uint16(selected.ID))) != nil {
+							return false
+						}
+						event(map[string]any{"kind": "dungeon_scene_state_restored", "role": selected.ID, "reason": reason})
 					}
 					// 逐行判定行尾:空间 3 里如果有**已装备的时装**(物品表类型 ≤ 11),
 					// 那条行是 224 字节而不是 212(见 spaceRowsFor)。以前这里写死
@@ -2024,9 +2252,89 @@ func main() {
 				// 因为客户端在这两个应答的处理里会立刻整窗重建格位;通知晚到的话,
 				// 格位图标会被随后的局部刷新补上,但"(0/1)"这类计数会定格在重建时
 				// 的旧值(2026-09-16 实测:格位有了、计数仍是 0/1)。
+				explorerNotify := func(reason string) bool {
+					if selected == nil || explorerState == nil || selected.ID <= 0 || selected.ID > 0xffff {
+						return true
+					}
+					ctx := context.Background()
+					roles, err := store.List(ctx)
+					if err != nil {
+						event(map[string]any{"kind": "explorer_notify_error", "reason": reason, "error": err.Error()})
+						return true
+					}
+					q := gamewire.ExplorerQuery{Character: uint16(selected.ID), Mode: 0}
+					overview, err := explorerState.Overview(ctx, store, *selected, roles, q, time.Now(), byte(c.ServerID), c.ChannelID)
+					if err != nil {
+						event(map[string]any{"kind": "explorer_notify_error", "reason": reason, "error": err.Error()})
+						return true
+					}
+					if send(0, 1331, overview[1:]) != nil {
+						return false
+					}
+					for book := uint32(0); book < 2; book++ {
+						items, groups, err := store.ExplorerBook(ctx, book)
+						if err != nil {
+							event(map[string]any{"kind": "explorer_notify_error", "reason": reason, "error": err.Error()})
+							return true
+						}
+						if send(0, 2425, gamewire.ExplorerBookState(book, items, groups)) != nil {
+							return false
+						}
+					}
+					event(map[string]any{"kind": "explorer_notify_sent", "reason": reason, "role": selected.ID})
+					return true
+				}
+				handleExplorerQuery := func(plain []byte) bool {
+					q, err := gamewire.DecodeExplorerQuery(plain)
+					if err != nil || int64(q.Character) != selected.ID {
+						event(map[string]any{"kind": "explorer_query_rejected", "request_hex": fmt.Sprintf("%x", plain), "error": fmt.Sprint(err)})
+						return true
+					}
+					ctx := context.Background()
+					roles, err := store.List(ctx)
+					if err != nil {
+						event(map[string]any{"kind": "explorer_query_error", "error": err.Error()})
+						return true
+					}
+					if q.Mode == 2 {
+						body, err := explorerState.Roster(ctx, store, roles, q, byte(c.ServerID), c.ChannelID)
+						if err != nil {
+							event(map[string]any{"kind": "explorer_query_error", "error": err.Error()})
+							return true
+						}
+						if send(1, 1395, body) != nil {
+							return false
+						}
+						for book := uint32(0); book < 2; book++ {
+							items, groups, err := store.ExplorerBook(ctx, book)
+							if err != nil {
+								event(map[string]any{"kind": "explorer_books_error", "error": err.Error()})
+								break
+							}
+							if send(0, 2425, gamewire.ExplorerBookState(book, items, groups)) != nil {
+								return false
+							}
+						}
+						event(map[string]any{"kind": "explorer_query_sent", "role": selected.ID, "mode": q.Mode, "plain_bytes": len(body)})
+						return true
+					}
+					body, err := explorerState.Overview(ctx, store, *selected, roles, q, time.Now(), byte(c.ServerID), c.ChannelID)
+					if err != nil {
+						event(map[string]any{"kind": "explorer_query_error", "error": err.Error()})
+						return true
+					}
+					if send(1, 1395, body) != nil {
+						return false
+					}
+					event(map[string]any{"kind": "explorer_query_sent", "role": selected.ID, "mode": q.Mode, "plain_bytes": len(body)})
+					return true
+				}
 				adventureNotify := func(reason string) bool {
 					if selected == nil {
 						return true
+					}
+					if login567 && explorerState != nil {
+						return explorerNotify(reason)
 					}
 					templates, err := store.AdventureRegisteredTemplates(context.Background(), selected.ID, starter.Source.Checksum)
 					if err != nil {
@@ -2091,6 +2399,57 @@ func main() {
 					}
 					return err
 				}
+				restoreDungeonGuides := func(roleID int64) error {
+					entries, err := store.ReadDungeonSettings(context.Background(), roleID)
+					if err != nil {
+						return err
+					}
+					wireEntries := make([]gamewire.DungeonSettingCN, len(entries))
+					for i, e := range entries {
+						wireEntries[i] = gamewire.DungeonSettingCN{Key: e.Key, Value: e.Value}
+					}
+					body, err := gamewire.DungeonGuidesRestoreCN(wireEntries)
+					if err != nil {
+						return err
+					}
+					options, err := store.ReadCharacterOptions(context.Background(), roleID)
+					if err != nil {
+						return err
+					}
+					groups := make([]gamewire.CharacterOptionGroupCN, 0, 3)
+					for _, group := range []byte{18, 19, 20} {
+						g := gamewire.CharacterOptionGroupCN{Group: group}
+						for _, e := range options[group] {
+							g.Entries = append(g.Entries, gamewire.DungeonSettingCN{Key: e.Key, Value: e.Value})
+						}
+						groups = append(groups, g)
+					}
+					// C# RestoreAsync 总是把 18/19/20 三个角色选项组追加进 2821,
+					// 并把基础块版本号改为 4;缺这三组会让 56.7.15 客户端解析崩溃。
+					body, err = gamewire.AppendCharacterOptionsCN(body, groups)
+					if err != nil {
+						return err
+					}
+					if err = send(0, 2821, body); err != nil {
+						return err
+					}
+					event(map[string]any{"kind": "dungeon_guides_restored", "role": roleID, "entries": len(entries), "options": len(options)})
+					return nil
+				}
+				restoreBuffSwap := func(role characters.Role) error {
+					if buffSwap == nil {
+						return nil
+					}
+					body, err := buffSwap.snapshot(context.Background(), store, role)
+					if err != nil {
+						return err
+					}
+					if err = send(0, gamewire.BuffSwapSnapshotOpcode, body); err != nil {
+						return err
+					}
+					event(map[string]any{"kind": "buff_swap_restored", "role": role.ID, "bytes": len(body)})
+					return nil
+				}
 				roster := func() error {
 					if cn56 && restoreDisplay() != nil {
 						return fmt.Errorf("account display restore failed")
@@ -2106,7 +2465,12 @@ func main() {
 							return err
 						}
 						rows[index].Worn = items
-						rows[index].Fame, _ = wornFame567(items, rows[index].Level)
+						rows[index].Fame, _ = roleFame567(store, rows[index].ID, items, rows[index].Level)
+						rows[index].BlackDiamond = store.BlackDiamondActive(context.Background(), rows[index].ID)
+						rows[index].PcRoom = store.PcRoomActive(context.Background(), rows[index].ID)
+						if rows[index].BlackDiamond && uint32(rows[index].Fatigue)+uint32(characters.BlackDiamondBonus) <= 65535 {
+							rows[index].Fatigue += characters.BlackDiamondBonus
+						}
 						if len(raids.types) > 0 {
 							id := rows[index].ID
 							quests, err := store.Quests(context.Background(), id, qc.Source.Checksum)
@@ -2122,6 +2486,19 @@ func main() {
 					}
 					if e = send(0, 2, payload); e != nil {
 						return e
+					}
+					// 对照 C# Cn115BootstrapFlow:角色列表(roster mode2)发完后立刻用
+					// 名单第一个角色作为 actor 推一次冒险团概览(NOTI1331),
+					// 让选角界面的冒险团信息在未选角时就有数据。
+					if login567 && explorerState != nil && len(rows) > 0 && rows[0].ID > 0 && rows[0].ID <= 0xffff {
+						actor := rows[0]
+						q := gamewire.ExplorerQuery{Character: uint16(actor.ID), Mode: 0}
+						overview, err := explorerState.Overview(context.Background(), store, actor, rows, q, time.Now(), byte(c.ServerID), c.ChannelID)
+						if err != nil {
+							event(map[string]any{"kind": "explorer_roster_overview_error", "error": err.Error()})
+						} else if e = send(0, 1331, overview[1:]); e != nil {
+							return e
+						}
 					}
 					if mask := raids.conquestMask(rows); mask != nil {
 						if e = send(0, 2711, mask); e != nil {
@@ -2156,6 +2533,12 @@ func main() {
 					if err != nil {
 						event(map[string]any{"kind": "tutorial_flags_restore_error", "error": err.Error()})
 						return false
+					}
+					r.Privileges, _ = store.ShopContracts(context.Background(), r.ID)
+					r.BlackDiamond = store.BlackDiamondActive(context.Background(), r.ID)
+					r.PcRoom = store.PcRoomActive(context.Background(), r.ID)
+					if r.BlackDiamond && uint32(r.Fatigue)+uint32(characters.BlackDiamondBonus) <= 65535 {
+						r.Fatigue += characters.BlackDiamondBonus
 					}
 					play.done = nil
 					play.dirty = false
@@ -2294,6 +2677,11 @@ func main() {
 						return false
 					}
 					event(map[string]any{"kind": "revive_wallet_ready", "role": r.ID, "slot": 1, "coins": coins})
+					if repaired, repairErr := store.RepairAvatarLinks(context.Background(), r.ID, avatarRuleFor(pvfEquipment)); repairErr != nil {
+						event(map[string]any{"kind": "avatar_link_repair_error", "role": r.ID, "error": repairErr.Error()})
+					} else if repaired > 0 {
+						event(map[string]any{"kind": "avatar_links_repaired", "role": r.ID, "count": repaired})
+					}
 					items, err := store.Items(context.Background(), r.ID)
 					if err != nil {
 						event(map[string]any{"kind": "inventory_restore_error", "error": err.Error()})
@@ -2313,7 +2701,7 @@ func main() {
 					}
 					plan = withInventory(plan, items, r.Level, xp, vaultContents{Capacity: vaultCapacity, Items: vaultItems}, state.RemainingSP)
 					var unresolved []uint32
-					r.Fame, unresolved = wornFame567(items, r.Level)
+					r.Fame, unresolved = roleFame567(store, r.ID, items, r.Level)
 					event(map[string]any{"kind": "equipment_fame", "role": r.ID, "fame": r.Fame, "unresolved": unresolved})
 					plan, err = withSelectionStateSnapshots(plan, storyDigestLevel, filteredSynopsisIDs, uiGuides)
 					if err != nil {
@@ -2375,6 +2763,23 @@ func main() {
 					}
 					if state.BirthStage == "pending" {
 						position = characters.Position{Town: route.Town, Area: route.Area, X: route.X, Y: route.Y}
+					} else if dnlIsHomeTown(position.Town) {
+						// 家园城镇 136/150 属于临时场景:登录时不能直接落在那里,
+						// 否则客户端只加载基础地图(无 NPC / 冒险团名 / 个人布局)。
+						// 与 C# Cn115DungeonLife.LoginTown 一致,登录统一回到赛丽亚旅馆 38/1,
+						// 并纠正存档位置,否则从赛丽亚旅馆出门时仍按旧存档被送回家园。
+						// 保留进入家园前的返回锚点,让旅馆出门回到原来的普通城镇。
+						redirect := dnlLoginFallbackPosition
+						if position.Return != nil && !dnlIsHomeTown(position.Return.Town) {
+							anchor := *position.Return
+							redirect.Return = &anchor
+						}
+						position = redirect
+						if err = store.SavePosition(context.Background(), r.ID, starter.Source.Checksum, position); err != nil {
+							event(map[string]any{"kind": "home_login_redirect_save_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
+						event(map[string]any{"kind": "home_login_redirected", "role": r.ID, "town": position.Town, "area": position.Area, "x": position.X, "y": position.Y})
 					} else if cn567 && position.Town == catalog.Destiny3Town {
 						// An imported save can predate removal of the event town.
 						position = rehome567(position, characters.Position{Town: route.Town, Area: route.Area, X: route.X, Y: route.Y})
@@ -2588,6 +2993,20 @@ func main() {
 							}
 						}
 						if cn56 && !keyboardSent && *entryLimit == 0 && p.Kind == 0 && (p.ID == 124 || p.ID == 23) {
+							// 与 C# Cn115SelectCharacterHandler 顺序一致:先 2821 角色设置
+							// (含 18/19/20 选项组),再 2822 快捷键,最后才是 124。
+							if err := restoreDungeonGuides(r.ID); err != nil {
+								event(map[string]any{"kind": "dungeon_guides_restore_error", "role": r.ID, "error": err.Error()})
+								return false
+							}
+							if err := restoreBuffSwap(r); err != nil {
+								event(map[string]any{"kind": "buff_swap_restore_error", "role": r.ID, "error": err.Error()})
+								return false
+							}
+							if err := compatRestoreSnapshots(store, r, send, event, cn115Cats); err != nil {
+								event(map[string]any{"kind": "compat_restore_error", "role": r.ID, "error": err.Error()})
+								return false
+							}
 							if err := restoreHotkeysCN(context.Background(), store, r.ID, send); err != nil {
 								event(map[string]any{"kind": "hotkeys_restore_error", "role": r.ID, "error": err.Error()})
 							}
@@ -2616,10 +3035,45 @@ func main() {
 						event(map[string]any{"kind": "entry_prefix_only", "packets": entryPlanSent, "role": r.ID})
 						return true
 					}
+					if cn56 && dnlSelectEntryEnabled && state.BirthStage == "complete" && position.Town == 38 && *entryLimit == 0 {
+						// 选角阶段 23/24 之后紧接家园初始化包(对照 C#
+						// Cn115SelectCharacterHandler.SendVillageEntryAtSelectAsync):
+						// 客户端在建城镇场景前消费 DNL 状态,首次登录即显示家园布局/NPC/主题。
+						entryEnv := dnlEntryEnv(store, &r, send, event)
+						if err = dnlSendVillageEntry(entryEnv); err != nil {
+							event(map[string]any{"kind": "dnl_select_entry_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
+						event(map[string]any{"kind": "dnl_select_entry_sent", "role": r.ID, "town": position.Town})
+					}
+					if *entryLimit == 0 && selected != nil {
+						// 城镇初始化收尾后同步称号成就(345)并补发第 5 页心情(1545),
+						// 对照 C# ResendMoodAfterTitleSyncAsync(称号簿同步之后补发)。
+						moodEnv := compatOpEnv{store: store, role: &r, send: send, event: event}
+						if err = sendMoodAndTitleSync(moodEnv); err != nil {
+							event(map[string]any{"kind": "mood_title_sync_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
+						event(map[string]any{"kind": "mood_title_sync_sent", "role": r.ID, "quests": titleEmotionRewards.Count()})
+						// 成就登录同步(C# Cn115Achievements.LoginAsync):推一次 N2168 完整快照。
+						_ = sendAchievementLoginSync(moodEnv)
+					}
 					if !sendConquestPanel("entry") {
 						return false
 					}
 					if cn56 && !keyboardSent && *entryLimit == 0 {
+						if err := restoreDungeonGuides(r.ID); err != nil {
+							event(map[string]any{"kind": "dungeon_guides_restore_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
+						if err := restoreBuffSwap(r); err != nil {
+							event(map[string]any{"kind": "buff_swap_restore_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
+						if err := compatRestoreSnapshots(store, r, send, event, cn115Cats); err != nil {
+							event(map[string]any{"kind": "compat_restore_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
 						if err := restoreHotkeysCN(context.Background(), store, r.ID, send); err != nil {
 							event(map[string]any{"kind": "hotkeys_restore_error", "role": r.ID, "error": err.Error()})
 						}
@@ -2826,9 +3280,35 @@ func main() {
 						}
 					}
 					if cn56 {
+						// The cube contract snapshot (889) is processed the moment it
+						// arrives at selection. The shared cube list (space 36) must
+						// already be on the client then, otherwise the client sees a
+						// zero cube balance and prompts "小晶块已全部用完" on every
+						// login until the later inventory refresh arrives.
+						if err := refreshMaterials(); err != nil {
+							event(map[string]any{"kind": "shared_materials_restore_error", "error": err.Error()})
+							return false
+						}
 						if err := sendShopContracts(store, r.ID, send); err != nil {
 							event(map[string]any{"kind": "contract_restore_error", "error": err.Error()})
 							return false
+						}
+						selection, cubeErr := sendCubeContractSnapshot(store, r.ID, send)
+						if cubeErr != nil {
+							event(map[string]any{"kind": "contract_restore_error", "error": cubeErr.Error()})
+							return false
+						}
+						event(map[string]any{"kind": "cube_contract_snapshot_sent", "role": r.ID, "selection": selection})
+						if emblemCat567 != nil {
+							notifyEnv := compatOpEnv{store: store, role: &r, send: send, event: event, emblemCat: emblemCat567, resonanceCat: resonanceCat567}
+							if err := sendEmblemProgress567(notifyEnv, r.ID); err != nil {
+								event(map[string]any{"kind": "emblem_progress_send_error", "error": err.Error()})
+							}
+							if resonanceCat567 != nil {
+								if err := sendSymbolBoard567(notifyEnv, symbolBoard567(notifyEnv, r.ID)); err != nil {
+									event(map[string]any{"kind": "symbol_board_send_error", "error": err.Error()})
+								}
+							}
 						}
 					}
 					if season567 != nil && season567.devil != nil && !devil.refresh(r.ID, true) {
@@ -3229,6 +3709,21 @@ func main() {
 							activity.groupClear(raidKey, false, false, selected.Fame, uint32(id))
 							clearSoloScene()
 							event(map[string]any{"kind": "raid_settled", "difficulty": difficulty, "role": selected.ID, "raid": id})
+							if login567 {
+								seasonDiff := seasonRaidDifficulty567(difficulty)
+								outcome, seasonErr := seasonRaidClear567(context.Background(), store, oathSeason, *selected, uint32(id), seasonDiff, raidKey, time.Now())
+								if seasonErr != nil {
+									event(map[string]any{"kind": "season_raid_clear_error", "role": selected.ID, "raid": id, "error": seasonErr.Error()})
+								} else if outcome.Applied {
+									seasonPackets, notifyErr := storedOathEntry567(store, oathSeason, selected.Level)
+									if notifyErr != nil {
+										event(map[string]any{"kind": "season_notify_error", "role": selected.ID, "error": notifyErr.Error()})
+									} else {
+										packets = append(packets, seasonPackets...)
+									}
+									event(map[string]any{"kind": "season_raid_cleared", "role": selected.ID, "raid": outcome.SourceID, "difficulty": seasonDiff, "source_type": outcome.SourceType, "base": outcome.Base, "ratio": outcome.Ratio, "gain": outcome.Gain, "experience": outcome.Experience})
+								}
+							}
 						} else {
 							installRaidScene(next)
 							event(map[string]any{"kind": "raid_advanced", "difficulty": difficulty, "role": selected.ID, "raid": id, "stage": run.stage, "dungeon": next.Dungeon.ID, "map": next.Room.ID})
@@ -3266,7 +3761,7 @@ func main() {
 							}
 							continue
 						}
-						selected.Fame, _ = wornFame567(items, selected.Level)
+						selected.Fame, _ = roleFame567(store, selected.ID, items, selected.Level)
 						townSession.Role.Fame = selected.Fame
 						scene, packets, err := raid.enterSolo(time.Now(), michaelaHome, townSession, selected, &run)
 						if err != nil {
@@ -3299,7 +3794,15 @@ func main() {
 					if selected != nil && canSyncConquests(*selected) && weekly.owner == selected.ID {
 						panelAt = weekly.until
 					}
-					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, panelAt, corridor.deadline()} {
+					var dnlRefreshNext time.Time
+					if len(dnlRefreshDue) > 0 {
+						dnlRefreshNext = dnlRefreshDue[0]
+					}
+					var dungeonNext time.Time
+					if len(dungeonRefreshDue) > 0 {
+						dungeonNext = dungeonRefreshDue[0]
+					}
+					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, dungeonNext, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, panelAt, corridor.deadline(), dnlRefreshNext} {
 						if !at.IsZero() && (deadline.IsZero() || at.Before(deadline)) {
 							deadline = at
 						}
@@ -3341,12 +3844,51 @@ func main() {
 							}
 							continue
 						}
+						if ne, ok := e.(net.Error); ok && ne.Timeout() && len(dungeonRefreshDue) > 0 && !time.Now().Before(dungeonRefreshDue[0]) {
+							// 房间就绪(NOTI30)后主动补发外观:客户端切房间时已把本地角色
+							// 重置成裸模,不能等玩家操作(第一条请求)才恢复。
+							dungeonRefreshDue = dungeonRefreshDue[1:]
+							if selected != nil && tutorialSession != nil && tutorialSession.Loaded && dungeonWornRefreshPending {
+								if len(dungeonRefreshDue) == 0 {
+									dungeonWornRefreshPending = false
+									dungeonReadyAt = time.Time{}
+								}
+								if !refreshWorn("worn_refreshed_after_dungeon_room_ready", map[string]any{"trigger": "noti30_timer", "map": tutorialSession.Room.ID}) {
+									return
+								}
+							}
+							continue
+						}
 						if ne, ok := e.(net.Error); ok && ne.Timeout() && !wornFallbackAt.IsZero() && !time.Now().Before(wornFallbackAt) {
 							wornFallbackAt = time.Time{}
 							if wornRefreshPending && len(deferredBirth) == 0 && selected != nil && townSession != nil {
 								if !refreshWorn("worn_refreshed_after_entry_timer", map[string]any{"position": townSession.Position, "delay_ms": 2500}) {
 									return
 								}
+								if cn567 && activity.role == selected.ID {
+									activity.pushPasses567(time.Now(), selected.FatigueUsed)
+									if emblemCat567 != nil {
+										notifyEnv := compatOpEnv{store: store, role: selected, send: send, event: event, emblemCat: emblemCat567, resonanceCat: resonanceCat567}
+										_ = sendEmblemProgress567(notifyEnv, selected.ID)
+										if resonanceCat567 != nil {
+											_ = sendSymbolBoard567(notifyEnv, symbolBoard567(notifyEnv, selected.ID))
+										}
+									}
+								}
+							}
+							continue
+						}
+						if ne, ok := e.(net.Error); ok && ne.Timeout() && len(dnlRefreshDue) > 0 && !time.Now().Before(dnlRefreshDue[0]) {
+							// C# ScheduleDnlOwnTownDeferredRefreshes: 切图进家园后 2.5/6/11s
+							// 依次补发 OwnTown(2081)+农田(2082);离开家园或切了别的图就丢弃。
+							dnlRefreshDue = dnlRefreshDue[1:]
+							if selected != nil && townSession != nil && dnlIsHomeTown(townSession.Position.Town) && dnlEntryTown == townSession.Position.Town {
+								entryEnv := dnlEntryEnv(store, selected, send, event)
+								if entryErr := dnlSendVillageRefresh(entryEnv); entryErr != nil {
+									event(map[string]any{"kind": "dnl_town_deferred_error", "role": selected.ID, "error": entryErr.Error()})
+									return
+								}
+								event(map[string]any{"kind": "dnl_town_deferred_refresh", "role": selected.ID, "town": townSession.Position.Town})
 							}
 							continue
 						}
@@ -3681,6 +4223,38 @@ func main() {
 						}
 						continue
 					}
+					if frame.Kind == 1 {
+						cenv := compatOpEnv{store: store, role: selected, send: send, event: event, plain: plain, raw: frame.Raw, op: frame.ID, cube: compatCubeCatalog, favor: compatFavorCatalog, awakening: compatAwakeningCatalog, gear: pvfEquipment, cats: cn115Cats, tickets: upgradeTickets, emblemCat: emblemCat567, avatarDisj: avatarDisj567, avatarRecast: avatarRecast567, inheritCat: inheritCat567, resonanceCat: resonanceCat567, refreshActorDetail: refreshActorDetail, mailAlarm: sendCNAlarm}
+						cenv.itemInfo = func(template uint32) (string, bool, uint32, bool) {
+							def, ok := gameplay.Items[template]
+							if !ok {
+								return "", false, 0, false
+							}
+							return def.Kind, def.Stackable, def.StackLimit, true
+						}
+						cenv.inTown = func() bool {
+							return townSession != nil && !townSession.Transient && len(deferredBirth) == 0 && !normalGate &&
+								nextDungeon == nil && (tutorialSession == nil || !tutorialSession.Active)
+						}
+						if len(frame.Raw) >= 13 {
+							cenv.seq = binary.LittleEndian.Uint16(frame.Raw[11:13])
+						}
+						if handled, nerr := cn115OpsDispatch(cenv); handled {
+							if nerr != nil {
+								event(map[string]any{"kind": "cn115_reply_error", "command": frame.ID, "error": nerr.Error()})
+								return
+							}
+							continue
+						}
+						handled, cerr := compatOpsDispatch(cenv)
+						if handled {
+							if cerr != nil {
+								event(map[string]any{"kind": "compat_reply_error", "command": frame.ID, "error": cerr.Error()})
+								return
+							}
+							continue
+						}
+					}
 					if activities != nil && selected != nil && frame.Kind == 1 && (frame.ID == 17 || frame.ID == 680 || frame.ID == 681) {
 						if frame.ID == 17 && historyChoices != nil {
 							if handled, err := activity.history567(activityChat(plain, uint16(selected.ID)), historyProducts, historyChoices, historyBoosters, *selected, medicineTown()); handled {
@@ -3767,6 +4341,157 @@ func main() {
 							return
 						}
 						event(map[string]any{"kind": "exit_briefing_empty", "scope": "no supported optional content summary; exit confirmation unlocked"})
+						continue
+					}
+					if logged && selected != nil && frame.Kind == 1 && frame.ID == 1774 {
+						hidden, err := gamewire.ParseOculusImageCN(plain)
+						var ok bool
+						if err == nil {
+							ok, err = store.SetOculusGuideHidden(context.Background(), selected.ID, hidden)
+						}
+						if err != nil || !ok {
+							event(map[string]any{"kind": "oculus_guide_rejected", "role": selected.ID, "error": fmt.Sprint(err), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						if send(1, 1774, []byte{1}) != nil {
+							return
+						}
+						event(map[string]any{"kind": "oculus_guide_saved", "role": selected.ID, "hidden": hidden})
+						continue
+					}
+					if cn56 && logged && frame.Kind == 1 && frame.ID == 2377 && len(plain) >= 3 && plain[1] == 0 && plain[2] >= 18 && plain[2] <= 20 {
+						if selected == nil {
+							continue
+						}
+						group, entries, err := gamewire.ParseCharacterOptionsCN(plain)
+						if err != nil {
+							event(map[string]any{"kind": "character_options_rejected", "role": selected.ID, "error": err.Error(), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						saved := make([]characters.DungeonSetting, len(entries))
+						for i, e := range entries {
+							saved[i] = characters.DungeonSetting{Key: e.Key, Value: e.Value}
+						}
+						ok, saveErr := store.SaveCharacterOptions(context.Background(), selected.ID, group, saved)
+						if saveErr != nil || !ok {
+							event(map[string]any{"kind": "character_options_save_error", "role": selected.ID, "group": group, "error": fmt.Sprint(saveErr), "saved": ok})
+							continue
+						}
+						event(map[string]any{"kind": "character_options_saved", "role": selected.ID, "group": group, "count": len(entries)})
+						continue
+					}
+					if cn56 && logged && frame.Kind == 1 && frame.ID == 2377 && len(plain) >= 3 && plain[1] == 0 && plain[2] == 5 {
+						if selected == nil {
+							continue
+						}
+						entries, err := gamewire.ParseDungeonGuideSettingsCN(plain)
+						if err != nil {
+							event(map[string]any{"kind": "dungeon_guides_rejected", "error": err.Error(), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						saved := make([]characters.DungeonSetting, len(entries))
+						for i, e := range entries {
+							saved[i] = characters.DungeonSetting{Key: e.Key, Value: e.Value}
+						}
+						ok, saveErr := store.SaveDungeonSettings(context.Background(), selected.ID, saved)
+						if saveErr != nil || !ok {
+							event(map[string]any{"kind": "dungeon_guides_save_error", "error": fmt.Sprint(saveErr), "saved": ok})
+							continue
+						}
+						reply, err := gamewire.DungeonGuidesSavedCN(plain)
+						if err != nil {
+							event(map[string]any{"kind": "dungeon_guides_reply_error", "error": err.Error()})
+							continue
+						}
+						if send(1, 2377, reply) != nil {
+							return
+						}
+						event(map[string]any{"kind": "dungeon_guides_saved", "role": selected.ID, "count": len(entries)})
+						continue
+					}
+					if login567 && logged && selected != nil && frame.Kind == 1 && frame.ID == 2416 && (len(plain) == 5 || len(plain) == 8) {
+						stage := binary.LittleEndian.Uint32(plain[1:5])
+						reward, found := oathSeason.LevelReward(stage)
+						if !found || selected.Level < oathSeason.MinimumLevel() {
+							event(map[string]any{"kind": "season_stage_rejected", "role": selected.ID, "stage": stage, "found": found})
+							continue
+						}
+						kind, stackable, stackLimit, _, infoOK := "", false, uint32(0), uint16(0), false
+						if explorerState != nil {
+							kind, stackable, stackLimit, _, infoOK = explorerState.itemInfo(reward.Item)
+						}
+						if !infoOK || !stackable {
+							event(map[string]any{"kind": "season_stage_rejected", "role": selected.ID, "stage": stage, "error": "missing stackable reward item"})
+							continue
+						}
+						status, err := store.SeasonClaimStage(context.Background(), selected.ID, oathSeason, reward, kind, stackLimit)
+						if err != nil || status != "applied" {
+							event(map[string]any{"kind": "season_stage_rejected", "role": selected.ID, "stage": stage, "status": status, "error": fmt.Sprint(err)})
+							continue
+						}
+						items, itemsErr := store.Items(context.Background(), selected.ID)
+						gold, goldErr := store.Gold(context.Background(), selected.ID)
+						if itemsErr != nil || goldErr != nil {
+							event(map[string]any{"kind": "season_stage_error", "error": fmt.Sprint(itemsErr, goldErr)})
+							continue
+						}
+						if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+							return
+						}
+						packets, seasonErr := storedOathEntry567(store, oathSeason, selected.Level)
+						if seasonErr != nil {
+							event(map[string]any{"kind": "season_state_error", "error": seasonErr.Error()})
+							continue
+						}
+						for _, pkt := range packets {
+							if send(pkt.Kind, pkt.ID, pkt.Body) != nil {
+								return
+							}
+						}
+						event(map[string]any{"kind": "season_stage_claimed", "role": selected.ID, "stage": stage, "item": reward.Item, "count": reward.Count})
+						continue
+					}
+					if login567 && logged && selected != nil && frame.Kind == 1 && frame.ID == 2405 && (len(plain) == 5 || len(plain) == 8) {
+						equipment := oathSeason.OathEquipment()
+						index := int(plain[4])
+						if index >= len(equipment) || selected.Level < oathSeason.MinimumLevel() {
+							event(map[string]any{"kind": "season_oath_rejected", "role": selected.ID, "index": index})
+							continue
+						}
+						item := equipment[index]
+						_, stackable, _, durability, infoOK := uint32(0), false, uint32(0), uint16(0), false
+						if explorerState != nil {
+							_, stackable, _, durability, infoOK = explorerState.itemInfo(item)
+						}
+						if !infoOK || stackable {
+							event(map[string]any{"kind": "season_oath_rejected", "role": selected.ID, "item": item, "error": "missing oath equipment item"})
+							continue
+						}
+						status, err := store.SeasonAcquireOath(context.Background(), selected.ID, oathSeason, item, durability, []byte(selected.Name), time.Now().Unix())
+						if err != nil || status != "applied" {
+							event(map[string]any{"kind": "season_oath_rejected", "role": selected.ID, "index": index, "item": item, "status": status, "error": fmt.Sprint(err)})
+							continue
+						}
+						items, itemsErr := store.Items(context.Background(), selected.ID)
+						gold, goldErr := store.Gold(context.Background(), selected.ID)
+						if itemsErr != nil || goldErr != nil {
+							event(map[string]any{"kind": "season_oath_error", "error": fmt.Sprint(itemsErr, goldErr)})
+							continue
+						}
+						if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+							return
+						}
+						packets, seasonErr := storedOathEntry567(store, oathSeason, selected.Level)
+						if seasonErr != nil {
+							event(map[string]any{"kind": "season_state_error", "error": seasonErr.Error()})
+							continue
+						}
+						for _, pkt := range packets {
+							if send(pkt.Kind, pkt.ID, pkt.Body) != nil {
+								return
+							}
+						}
+						event(map[string]any{"kind": "season_oath_acquired", "role": selected.ID, "index": index, "item": item})
 						continue
 					}
 					if cn56 && logged && frame.Kind == 1 && frame.ID == 2377 && len(plain) >= 3 && gamewire.IsHotkeyGroupCN(plain[2]) {
@@ -4277,7 +5002,7 @@ func main() {
 							} else if items, err := store.Items(context.Background(), selected.ID); err != nil {
 								raidErr = err
 							} else {
-								role.Fame, _ = wornFame567(items, role.Level)
+								role.Fame, _ = roleFame567(store, role.ID, items, role.Level)
 								selected.Fame, townSession.Role.Fame = role.Fame, role.Fame
 							}
 						}
@@ -4577,6 +5302,60 @@ func main() {
 								return
 							}
 							event(map[string]any{"kind": p.Name, "command": p.ID, "position": townSession.Position})
+						}
+						if cn56 && dnlLiveEntryEnabled && !townSession.Transient && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active) {
+							// 家园城镇入口(对照 C# Cn115QuestAdventure op36 切图 / op35 场景就绪):
+							//   - 切图落在 38/136/150:23/24 之后按 SendVillageEntryCoreAsync 默认掩码下发初始化包;
+							//   - 切图落在家园城镇(非 38)后按 ScheduleDnlOwnTownDeferredRefreshes 排 2.5/6/11s 补发;
+							//   - op35(C35,城镇加载完成心跳)在家园内:距上次补发 >=1.5s 时重发布局+农田(2081+2082),
+							//     首次未标记就绪则走完整初始化。
+							entryEnv := dnlEntryEnv(store, selected, send, event)
+							if frame.ID == 36 {
+								areaReq, areaErr := gamewire.DecodeAreaChange(plain)
+								if areaErr == nil {
+									if (dnlIsHomeTown(areaReq.Town) || areaReq.Town == 38) &&
+										townSession.Position.Town == areaReq.Town && townSession.Position.Area == areaReq.Area {
+										if entryErr := dnlSendVillageEntry(entryEnv); entryErr != nil {
+											event(map[string]any{"kind": "dnl_town_entry_error", "role": selected.ID, "town": areaReq.Town, "error": entryErr.Error()})
+											return
+										}
+										dnlEntryTown = areaReq.Town
+										dnlEntryC35At = time.Time{}
+										if dnlIsHomeTown(areaReq.Town) {
+											now := time.Now()
+											dnlRefreshDue = []time.Time{now.Add(2500 * time.Millisecond), now.Add(6000 * time.Millisecond), now.Add(11000 * time.Millisecond)}
+										} else {
+											dnlRefreshDue = nil
+										}
+										event(map[string]any{"kind": "dnl_town_entry_sent", "role": selected.ID, "town": areaReq.Town, "area": areaReq.Area})
+									} else {
+										dnlEntryTown = 0
+										dnlEntryC35At = time.Time{}
+										dnlRefreshDue = nil
+									}
+								}
+							} else if dnlIsHomeTown(townSession.Position.Town) {
+								if dnlEntryTown == townSession.Position.Town {
+									if dnlEntryC35At.IsZero() || time.Since(dnlEntryC35At) >= 1500*time.Millisecond {
+										if entryErr := dnlSendVillageRefresh(entryEnv); entryErr != nil {
+											event(map[string]any{"kind": "dnl_town_ready_error", "role": selected.ID, "error": entryErr.Error()})
+											return
+										}
+										dnlEntryC35At = time.Now()
+										event(map[string]any{"kind": "dnl_town_ready_refresh", "role": selected.ID, "town": townSession.Position.Town})
+									}
+								} else {
+									if entryErr := dnlSendVillageEntry(entryEnv); entryErr != nil {
+										event(map[string]any{"kind": "dnl_town_entry_error", "role": selected.ID, "error": entryErr.Error()})
+										return
+									}
+									dnlEntryTown = townSession.Position.Town
+									dnlEntryC35At = time.Time{}
+									now := time.Now()
+									dnlRefreshDue = []time.Time{now.Add(2500 * time.Millisecond), now.Add(6000 * time.Millisecond), now.Add(11000 * time.Millisecond)}
+									event(map[string]any{"kind": "dnl_town_entry_sent", "role": selected.ID, "town": townSession.Position.Town, "area": townSession.Position.Area})
+								}
+							}
 						}
 						if login567 && frame.ID == 36 && play.firstGate(townSession) && !arrive567() {
 							return
@@ -4914,7 +5693,8 @@ func main() {
 						normalGate = true
 						selectorReturnPending = false
 						lastExit = recentDungeonExit{}
-						if send(1, 15, []byte{1}) != nil || send(0, 27, make([]byte, 45)) != nil {
+						if send(1, 15, []byte{1}) != nil || send(0, 27, make([]byte, 45)) != nil ||
+							selected.ID <= 0 || selected.ID > 0xffff || send(0, 3, gamewire.UserStateDungeonCN(uint16(selected.ID))) != nil {
 							return
 						}
 						event(map[string]any{"kind": "normal_dungeon_gate_prepared"})
@@ -5282,7 +6062,79 @@ func main() {
 						event(map[string]any{"kind": action + "_saved", "role": selected.ID, "command": frame.ID, "page": plain[0], "request_hex": fmt.Sprintf("%x", plain)})
 						continue
 					}
+					if selected != nil && login567 && explorerState != nil && frame.ID == 1406 {
+						// C# Cn110ExplorerWireReplayR144.Purchase:按包序列号绑定稳定
+						// 操作键,重放同一请求时沿用原键,同一序列号换请求则换新键。
+						operation, keyErr := explorerReplayKey(context.Background(), store, selected.ID, explorerReplayPurchase, frameSequence(frame.Raw), plain)
+						if keyErr != nil {
+							// C# 抛 InvalidOperationException 后由 handler 捕获并回
+							// PurchaseReply(false, 3),不静默丢弃。
+							if send(1, 1406, gamewire.ExplorerPurchaseReply(false, 3)) != nil {
+								return
+							}
+							event(map[string]any{"kind": "explorer_purchase_replay_rejected", "error": keyErr.Error(), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						body, success, err := explorerState.Purchase(context.Background(), store, *selected, plain, operation, time.Now())
+						if err != nil {
+							event(map[string]any{"kind": "explorer_purchase_rejected", "error": err.Error(), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						if success {
+							// C# Cn115ExplorerClubHandler:成功后先 inventory.SendBagsAsync
+							// 推背包快照,再 club.SendSnapshotAsync 推 1331。
+							items, ierr := store.Items(context.Background(), selected.ID)
+							gold, gerr := store.Gold(context.Background(), selected.ID)
+							if ierr == nil && gerr == nil {
+								if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+									return
+								}
+							}
+							if !explorerNotify("after_purchase") {
+								return
+							}
+						}
+						if body != nil && send(1, 1406, body) != nil {
+							return
+						}
+						event(map[string]any{"kind": "explorer_purchase_reply", "role": selected.ID, "success": success, "request_hex": fmt.Sprintf("%x", plain)})
+						continue
+					}
+					if selected != nil && login567 && explorerState != nil && (frame.ID == 1468 || frame.ID == 1469 || frame.ID == 1470) {
+						// 1469/1470 需要先通过 R144 绑定校验(C# BindCharacterRegistration),
+						// 绑定失败回 PurchaseReply(false, 3) 而不是继续执行业务。
+						if frame.ID == 1469 || frame.ID == 1470 {
+							if !explorerBindRegistration(context.Background(), store, selected.ID, frame.ID, frameSequence(frame.Raw), plain) {
+								if send(1, frame.ID, gamewire.ExplorerPurchaseReply(false, 3)) != nil {
+									return
+								}
+								event(map[string]any{"kind": "explorer_class_replay_rejected", "command": frame.ID, "request_hex": fmt.Sprintf("%x", plain)})
+								continue
+							}
+						}
+						roles, err := store.List(context.Background())
+						if err != nil {
+							event(map[string]any{"kind": "explorer_class_error", "error": err.Error()})
+							continue
+						}
+						body, handled := explorerState.ClassAction(context.Background(), store, *selected, roles, frame.ID, plain, byte(c.ServerID))
+						if !handled {
+							event(map[string]any{"kind": "explorer_class_rejected", "command": frame.ID, "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						if body != nil && send(1, frame.ID, body) != nil {
+							return
+						}
+						event(map[string]any{"kind": "explorer_class_reply", "command": frame.ID, "role": selected.ID, "request_hex": fmt.Sprintf("%x", plain)})
+						continue
+					}
 					if selected != nil && frame.ID == 1395 {
+						if login567 && explorerState != nil {
+							if !handleExplorerQuery(plain) {
+								return
+							}
+							continue
+						}
 						advReq, advErr := gamewire.DecodeAdventureInfoRequest(plain)
 						if advErr != nil || advReq.RoleID != selected.ID {
 							event(map[string]any{"kind": "adventure_info_rejected", "request_hex": fmt.Sprintf("%x", plain), "error": fmt.Sprint(advErr)})
@@ -5317,7 +6169,131 @@ func main() {
 						event(map[string]any{"kind": "adventure_info_sent", "role": selected.ID, "plain_bytes": len(body)})
 						continue
 					}
+					if selected != nil && frame.Kind == 1 && (frame.ID == 1499 || frame.ID == 2251) {
+						// 56.7.15 登录确认(1499)与交互确认(2251):对照 C# Cn115LoginAck1499Handler /
+						// Cn115InteractAck2251Handler,固定 8 字节回显应答。
+						var reply []byte
+						var replyOK bool
+						if frame.ID == 1499 {
+							reply, replyOK = gamewire.LoginAck1499(plain)
+						} else {
+							reply, replyOK = gamewire.InteractAck2251(plain)
+						}
+						if replyOK {
+							if send(1, frame.ID, reply) != nil {
+								return
+							}
+							event(map[string]any{"kind": "ack_reply", "command": frame.ID, "role": selected.ID, "plain_bytes": len(reply)})
+						}
+						continue
+					}
+					if selected != nil && frame.Kind == 1 && frame.ID == gamewire.BuffSwapEditOpcode {
+						// 56.7.15 增益强化保存(C2S 1421):对照 C# Cn115BuffSwapHandler,
+						// 先回复 8 字节回执,再推送 1361 绑定快照;任何失败也回失败回执。
+						seq := uint16(0)
+						if len(frame.Raw) >= 13 {
+							seq = binary.LittleEndian.Uint16(frame.Raw[11:13])
+						}
+						inTown := len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active)
+						body, success, reason := buffSwap.edit(context.Background(), store, *selected, plain, seq, inTown)
+						if !success {
+							event(map[string]any{"kind": "buff_swap_rejected", "role": selected.ID, "reason": reason, "request_hex": fmt.Sprintf("%x", plain)})
+						}
+						if send(1, gamewire.BuffSwapEditOpcode, body) != nil {
+							return
+						}
+						if buffSwap != nil {
+							if snap, snapErr := buffSwap.snapshot(context.Background(), store, *selected); snapErr != nil {
+								event(map[string]any{"kind": "buff_swap_snapshot_error", "role": selected.ID, "error": snapErr.Error()})
+							} else if send(0, gamewire.BuffSwapSnapshotOpcode, snap) != nil {
+								return
+							}
+						}
+						event(map[string]any{"kind": "buff_swap_reply", "role": selected.ID, "success": success, "request_hex": fmt.Sprintf("%x", plain)})
+						continue
+					}
 					if selected != nil && frame.ID == 2139 {
+						if login567 && explorerState != nil {
+							req, err := gamewire.DecodeExplorerBookRegistration(plain)
+							if err == nil && (len(deferredBirth) > 0 || tutorialSession != nil && tutorialSession.Active) {
+								err = fmt.Errorf("adventure collection registration requires a loaded town actor")
+							}
+							status, item := "", uint32(0)
+							ctx := context.Background()
+							if err == nil {
+								if req.Book > 1 || explorerState.collection.Books[req.Book] == nil {
+									err = fmt.Errorf("unknown explorer book %d", req.Book)
+								} else {
+									book := explorerState.collection.Books[req.Book]
+									groups := explorerState.bookGroups(req.Book)
+									// C# Cn110ExplorerWireReplayR144.BookRegistration:按包序列号
+									// 绑定稳定操作键,重放同一请求返回 AlreadyRegistered。
+									operation, keyErr := explorerReplayKey(ctx, store, selected.ID, explorerReplayBook, frameSequence(frame.Raw), plain)
+									if keyErr != nil {
+										err = keyErr
+									}
+									var regErr error
+									if err == nil {
+										status, item, regErr = store.ExplorerRegisterBook(ctx, selected.ID, starter.Source.Checksum, operation, req.Book, req.Slot, explorerState.collection.ConsumeItem, time.Now().Unix(), groups, book.Resolve, func(groupID uint32) ([]characters.MailAttachment, bool) {
+											return explorerState.bookRewards(req.Book, groupID)
+										})
+									}
+									if regErr != nil {
+										err = regErr
+									}
+								}
+							}
+							success := err == nil && (status == "applied" || status == "already")
+							if !success {
+								reason := fmt.Sprint(err)
+								if err == nil {
+									reason = "status=" + status
+								}
+								event(map[string]any{"kind": "explorer_book_rejected", "reason": reason, "request_hex": fmt.Sprintf("%x", plain)})
+								if send(1, 2139, gamewire.ExplorerBookReply(false, req.Operation, req.Book, 0, 3)) != nil {
+									return
+								}
+								continue
+							}
+							if !explorerNotify("after_book_registration") {
+								return
+							}
+							items, itemsErr := store.Items(ctx, selected.ID)
+							if itemsErr != nil {
+								event(map[string]any{"kind": "explorer_book_error", "error": itemsErr.Error()})
+								continue
+							}
+							gold, goldErr := store.Gold(ctx, selected.ID)
+							if goldErr != nil {
+								event(map[string]any{"kind": "explorer_book_error", "error": goldErr.Error()})
+								continue
+							}
+							if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+								return
+							}
+							if send(1, 2139, gamewire.ExplorerBookReply(true, req.Operation, req.Book, item, 3)) != nil {
+								return
+							}
+							event(map[string]any{"kind": "explorer_book_saved", "role": selected.ID, "book": req.Book, "slot": req.Slot, "template": item, "status": status})
+							if questSession != nil {
+								if changed, advErr := questSession.SettleAdventureCollection(); advErr != nil {
+									event(map[string]any{"kind": "adventure_registration_quest_progress_error", "error": advErr.Error()})
+								} else if changed {
+									event(map[string]any{"kind": "adventure_registration_quest_progressed", "role": selected.ID, "template": item})
+								}
+								qp, questErr := questSession.Refresh()
+								if questErr != nil {
+									event(map[string]any{"kind": "adventure_registration_quest_refresh_error", "error": questErr.Error()})
+									continue
+								}
+								for _, p := range qp {
+									if send(p.Kind, p.ID, p.Body) != nil {
+										return
+									}
+								}
+							}
+							continue
+						}
 						// 冒险图鉴"添加装备"。此前服务端对 CMD2139 完全不应答,
 						// 客户端 1440c6360 收不到任何东西,按钮就"没反应"。
 						request, err := characters.DecodeAdventureRegistration(plain)
@@ -5634,6 +6610,37 @@ func main() {
 							}
 							event(map[string]any{"kind": "slot_ticket_used", "role": selected.ID, "template": template})
 							continue
+						}
+						if frame.ID == 44 && template != 0 && len(plain) == 16 {
+							if activated, aerr := activatePassCertificate567(store, selected, template, time.Now()); aerr != nil {
+								event(map[string]any{"kind": "pass_certificate_rejected", "role": selected.ID, "template": template, "error": aerr.Error()})
+								if !rejectItem(44, shopMedicineRefusal44(plain), "通行券激活失败，道具已保留。") {
+									return
+								}
+								continue
+							} else if activated {
+								slot := binary.LittleEndian.Uint16(plain)
+								if _, cerr := store.ConsumeStackable(context.Background(), selected.ID, slot, template); cerr != nil {
+									event(map[string]any{"kind": "pass_certificate_consume_error", "role": selected.ID, "template": template, "error": cerr.Error()})
+									if !rejectItem(44, shopMedicineRefusal44(plain), "无法消耗通行券，道具已保留。") {
+										return
+									}
+									continue
+								}
+								if send(1, 44, append([]byte{1}, plain[:11]...)) != nil {
+									return
+								}
+								if latest, ierr := store.Items(context.Background(), selected.ID); ierr == nil {
+									if gold, gerr := store.Gold(context.Background(), selected.ID); gerr == nil {
+										if send(0, 13, gamewire.MainInventorySnapshot(latest, gold)) != nil {
+											return
+										}
+									}
+								}
+								sendPassNotifications(compatOpEnv{store: store, role: selected, send: send, event: event}, time.Now())
+								event(map[string]any{"kind": "pass_certificate_activated", "role": selected.ID, "template": template})
+								continue
+							}
 						}
 						if frame.ID == 44 && specialShopAction(template) {
 							if !rejectItem(44, shopMedicineRefusal44(plain), "该道具需要专用操作，当前无法直接使用。道具已保留。") {
@@ -6432,6 +7439,46 @@ func main() {
 							}
 							continue
 						}
+						if def.Kind == "[feed]" {
+							used, _, feedErr := store.FeedCreature567(context.Background(), selected.ID, slot, template)
+							if feedErr != nil {
+								event(map[string]any{"kind": "consumable_rejected", "error": feedErr.Error(), "template": template, "slot": slot})
+								if !rejectItem(44, shopMedicineRefusal44(plain), feedErr.Error()) {
+									return
+								}
+								continue
+							}
+							ack := append([]byte{1}, plain[:11]...)
+							row := gamewire.EmptyItemRecord(used.Slot)
+							if used.Quantity != 0 {
+								row = gamewire.StoredItemRecord(used)
+							}
+							if send(1, 44, ack) != nil ||
+								send(0, 14, gamewire.ItemList(0, []gamewire.ItemRecord{row}, false)) != nil {
+								return
+							}
+							items, itemsErr := store.Items(context.Background(), selected.ID)
+							if itemsErr != nil {
+								event(map[string]any{"kind": "creature_feed_refresh_error", "error": itemsErr.Error()})
+								continue
+							}
+							gold, goldErr := store.Gold(context.Background(), selected.ID)
+							if goldErr != nil || send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+								return
+							}
+							if growth, gerr := activeCreatureGrowth(store, selected.ID); gerr == nil && len(growth) > 0 {
+								if send(0, 102, growth) != nil {
+									return
+								}
+							}
+							if pets, perr := creatureSnapshot(items); perr == nil && len(pets) > 0 {
+								if !sendRaid(pets) {
+									return
+								}
+							}
+							event(map[string]any{"kind": "creature_fed", "role": selected.ID, "slot": slot, "template": template, "remaining": used.Quantity})
+							continue
+						}
 						if def.Kind == usableCeraPackage || roadPackage(road, template) || road != nil && template == catalog.RoadReturnCoupon {
 							used, granted, err := openFixedPackage(slot, template)
 							if err != nil {
@@ -6557,6 +7604,69 @@ func main() {
 							}
 						}
 						shopRow, _ := shops.ItemByTemplate(template)
+						if len(shopRow.Booster) == 0 {
+							if boxRow, okBox := boxRules.Boxes[template]; okBox && len(boxRow.Booster) > 0 {
+								shopRow = boxRow
+							}
+						}
+						if len(shopRow.Booster) == 0 && (def.Kind == "[unlimited waste]" || def.Kind == "[town status potion]" || def.Kind == "[expert town potion]") {
+							// Unlimited/town-status potions are never debited; the
+							// client applies their PVF effect on the ack.
+							itemsNow, itemErr := store.Items(context.Background(), selected.ID)
+							if itemErr != nil {
+								continue
+							}
+							var src characters.Item
+							found := false
+							for _, it := range itemsNow {
+								if it.Space == 0 && it.Slot == slot && it.Template == template && it.Quantity > 0 {
+									src, found = it, true
+									break
+								}
+							}
+							if !found {
+								event(map[string]any{"kind": "consumable_rejected", "error": "unlimited consumable missing", "template": template, "slot": slot})
+								continue
+							}
+							ack := append([]byte{1}, plain[:11]...)
+							row := gamewire.StoredItemRecord(src)
+							if send(1, 44, ack) != nil || send(0, 14, gamewire.ItemList(0, []gamewire.ItemRecord{row}, false)) != nil {
+								return
+							}
+							goldNow, _ := store.Gold(context.Background(), selected.ID)
+							if send(0, 13, gamewire.MainInventorySnapshot(itemsNow, goldNow)) != nil {
+								return
+							}
+							event(map[string]any{"kind": "consumable_used", "role": selected.ID, "slot": slot, "template": template, "kept": true, "item_kind": def.Kind})
+							continue
+						}
+						if len(shopRow.Booster) == 0 && cnIsBoosterKind(def.Kind) {
+							box, granted, openErr := cnOpenGenericBox(store, selected.ID, slot, template, def, plain, 1, catalogItem)
+							if openErr != nil {
+								event(map[string]any{"kind": "booster_rejected", "error": openErr.Error(), "request_hex": fmt.Sprintf("%x", plain), "template": template})
+								if !rejectItem(44, shopMedicineRefusal44(plain), itemUseRefusal(openErr, itemNames)) {
+									return
+								}
+								continue
+							}
+							ack := append([]byte{1}, plain[:11]...)
+							boxRow := gamewire.StoredItemRecord(box)
+							if box.Quantity == 0 {
+								boxRow = gamewire.EmptyItemRecord(box.Slot)
+							}
+							if send(1, 44, ack) != nil || send(0, 14, gamewire.ItemList(0, []gamewire.ItemRecord{boxRow}, false)) != nil {
+								return
+							}
+							items, itemErr := store.Items(context.Background(), selected.ID)
+							if itemErr == nil {
+								gold, _ := store.Gold(context.Background(), selected.ID)
+								if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+									return
+								}
+							}
+							event(map[string]any{"kind": "booster_used", "role": selected.ID, "slot": slot, "template": template, "rewards": len(granted)})
+							continue
+						}
 						if len(shopRow.Booster) == 0 {
 							// Do not consume an arbitrary special item as a health potion.
 							// Its own action owner must validate and persist the effect.
@@ -6720,7 +7830,11 @@ func main() {
 						}
 						row, known := shops.ItemByTemplate(template)
 						if *boxPath != "" {
-							row, known = boxRules.Boxes[template]
+							if r, okBox := boxRules.Boxes[template]; okBox {
+								row, known = r, true
+							} else {
+								known = false
+							}
 						}
 						if err == nil && (questSession == nil || questSession.Role.ID != selected.ID) {
 							err = fmt.Errorf("box requires an active role")
@@ -6788,6 +7902,18 @@ func main() {
 								} else {
 									box, granted, err = openFixedPackage(slot, template)
 								}
+							} else if !selection && ok && cnIsBoosterKind(def.Kind) && len(row.Booster) == 0 {
+								if !medicineTown() {
+									err = fmt.Errorf("box requires town")
+								} else {
+									box, granted, err = cnOpenGenericBox(store, selected.ID, slot, template, def, plain, batch, catalogItem)
+								}
+							} else if selection && ok && def.Kind == "[booster selection]" && cnHasSelectCategory(def.Source) {
+								if !medicineTown() {
+									err = fmt.Errorf("selection requires town")
+								} else {
+									box, granted, err = cnOpenGenericBox(store, selected.ID, slot, template, def, plain, 1, catalogItem)
+								}
 							} else if selection && (cn567 && isSelection567(template) || roadSelection(road, template) || isSingleSelection(plain, def, ok)) {
 								if !permanentItems || townSession == nil || normalGate || selectorReturnPending || landingPending ||
 									nextDungeon != nil || len(deferredBirth) != 0 || (tutorialSession != nil && tutorialSession.Active) || (raid.roster.Key != 0 && selectionExcludesRaid(def.Source)) {
@@ -6821,7 +7947,7 @@ func main() {
 								} else {
 									box, granted, err = openStoreBooster(store, questSession.Role, slot, template, batch, upgradeTickets)
 								}
-							} else if !known && !selection {
+							} else if !known && !ok && !selection {
 								err = fmt.Errorf("item %d is absent from the catalog", template)
 							} else if selection {
 								box, granted, err = openAvatarBox(store, questSession.Role, template, plain, avatarBoxes)
@@ -6983,6 +8109,26 @@ func main() {
 							}
 							if !sendOath(selected.ID, plain) {
 								return
+							}
+						}
+						continue
+					}
+					if oathReinforce != nil && selected != nil && frame.Kind == 1 && frame.ID == 2417 {
+						if townSession != nil && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active) {
+							packets, reinforceErr := oathReinforcePackets567(store, oathRules, oathReinforce, *selected, plain)
+							if reinforceErr != nil {
+								event(map[string]any{"kind": "oath_reinforce_rejected", "role": selected.ID, "request_hex": fmt.Sprintf("%x", plain), "error": reinforceErr.Error()})
+							} else {
+								event(map[string]any{"kind": "oath_reinforce_saved", "role": selected.ID, "level": int(plain[0]), "group": int(plain[1]), "option": int(plain[2])})
+							}
+							if !sendRaid(packets) {
+								return
+							}
+							if reinforceErr == nil {
+								latest, itemsErr := store.Items(context.Background(), selected.ID)
+								if itemsErr == nil && !refreshActorDetail("oath_reinforce", latest, selected.ID, true) {
+									return
+								}
 							}
 						}
 						continue
@@ -7157,7 +8303,7 @@ func main() {
 								break
 							}
 							latest := view.items
-							selected.Fame, _ = wornFame567(latest, selected.Level)
+							selected.Fame, _ = roleFame567(store, selected.ID, latest, selected.Level)
 							if townSession != nil && townSession.Role.ID == selected.ID {
 								townSession.Role.Fame = selected.Fame
 							}
@@ -7229,7 +8375,7 @@ func main() {
 							if login567 {
 								artifactSession.syncOutfit(pvfEquipment, *selected, view.items)
 							}
-							selected.Fame, _ = wornFame567(view.items, selected.Level)
+							selected.Fame, _ = roleFame567(store, selected.ID, view.items, selected.Level)
 							if townSession != nil && townSession.Role.ID == selected.ID {
 								townSession.Role.Fame = selected.Fame
 							}
@@ -7377,7 +8523,7 @@ func main() {
 						// 请求排布与 NOTI18 排布见 internal/characters/discard.go 与
 						// internal/gamewire/discard.go 的取证注释。
 						request, err := characters.DecodeItemRemoval(plain)
-						if err == nil && request.Reason == 2 {
+						if err == nil && (request.Reason == 2 || request.Reason == 3 || request.Reason == 5) {
 							seq := binary.LittleEndian.Uint16(frame.Raw[11:13])
 							reply, replay, useErr := skillMaterials.apply(tutorialSession, selected.ID, seq, request)
 							if useErr == nil && !replay && tutorialSession != nil && !freeSkillMaterials(tutorialSession) {
@@ -7769,10 +8915,41 @@ func main() {
 						}
 						continue
 					}
-					if cn56 && selected != nil && frame.Kind == 1 && len(frame.Raw) >= 13 && (frame.ID == 2260 || frame.ID == 2474) {
+					// 国服 56.7.15 客户端点击“天域华光启封”实际发送 2475 空包（13字节帧、无请求体）；
+					// 2474 为同语义的兼容入口。两者与 2260 共用装备库变换事务。
+					holyUnseal2475 := frame.ID == 2475 && len(plain) == 0
+					if cn56 && selected != nil && frame.Kind == 1 && len(frame.Raw) >= 13 && (frame.ID == 2260 || frame.ID == 2474 || holyUnseal2475) {
 						key := fmt.Sprintf("armory:%s:%d:%d", base, frame.ID, binary.LittleEndian.Uint16(frame.Raw[11:13]))
 						ready := townSession != nil && len(deferredBirth) == 0 && (tutorialSession == nil || !tutorialSession.Active)
 						response, changeErr := armory.changeEquipment(store, *selected, frame.ID, key, plain, ready)
+						holy := frame.ID == 2474 || holyUnseal2475
+						if holy {
+							// 原生顺序：成功时先发 2610 装备库快照，再回启封回执，最后刷新角色。
+							if changeErr != nil {
+								event(map[string]any{"kind": "armory_transform_rejected", "role": selected.ID, "command": frame.ID, "error": changeErr.Error()})
+								if notice, err := gamewire.SystemNotice(uint16(selected.ID), armoryNotice(changeErr)); err == nil && send(0, 12, notice) != nil {
+									return
+								}
+								if send(1, frame.ID, response) != nil {
+									return
+								}
+								continue
+							}
+							latest, err := store.Items(context.Background(), selected.ID)
+							if err != nil {
+								event(map[string]any{"kind": "armory_transform_refresh_error", "role": selected.ID, "error": err.Error()})
+								return
+							}
+							if !sendArmory(selected.ID, latest) || send(1, frame.ID, response) != nil {
+								return
+							}
+							event(map[string]any{"kind": "armory_holy_unsealed", "role": selected.ID, "command": frame.ID})
+							if !refreshActorDetail("armory_transform", latest, selected.ID, true) ||
+								!refreshWorn("armory_transform_saved", map[string]any{"command": frame.ID}) {
+								return
+							}
+							continue
+						}
 						if send(1, frame.ID, response) != nil {
 							return
 						}
@@ -8055,10 +9232,14 @@ func main() {
 							continue
 						}
 					}
-					if selected != nil && tutorialSession != nil && tutorialSession.Loaded && dungeonWornRefreshPending && frame.ID != 37 {
-						// 客户端在 NOTI30 之后才发出的第一条请求(实测为 CMD585/1417/38)说明
-						// 副本场景与本地角色已就绪;此时补发穿戴列表,重登记比较表参照物。
+					if selected != nil && tutorialSession != nil && tutorialSession.Loaded && dungeonWornRefreshPending && frame.ID != 37 &&
+						!dungeonReadyAt.IsZero() && time.Since(dungeonReadyAt) >= 350*time.Millisecond {
+						// 客户端在 NOTI30 之后发出的请求,且已经过了场景收尾(>=350ms);
+						// 此时补发穿戴列表,重登记比较表参照物。N30 后 10ms 内自动发来的
+						// C585 不算就绪信号,否则外观包会在加载画面前被丢掉。
 						dungeonWornRefreshPending = false
+						dungeonRefreshDue = nil
+						dungeonReadyAt = time.Time{}
 						if !refreshWorn("worn_refreshed_after_dungeon_room_ready", map[string]any{"trigger": frame.ID, "map": tutorialSession.Room.ID}) {
 							return
 						}
@@ -8153,6 +9334,7 @@ func main() {
 							tutorialSession.QuestExperiencePreview = questSession.CompletionExperience
 						}
 						wasCleared := tutorialSession.RaidRoomCleared
+						resultBefore := tutorialSession.ResultPackets != nil
 						previousAwakening := selected.Awakening
 						oldCompleted, oldFatigue := tutorialSession.Completed, tutorialSession.FatigueUsed
 						conquestDeath := frame.ID == 39 && conquest.scene == tutorialSession && !tutorialSession.Dead[conquestActor(plain)]
@@ -8200,6 +9382,24 @@ func main() {
 							}
 							os.WriteFile(filepath.Join(*out, fmt.Sprintf("%s-%s.bin", base, p.Name)), p.Body, 0600)
 							event(map[string]any{"kind": p.Name, "command": p.ID, "plain_bytes": len(p.Body), "dungeon": tutorialSession.Dungeon.ID, "map": tutorialSession.Room.ID})
+						}
+						if login567 && frame.ID == 46 && !resultBefore && tutorialSession.ResultPackets != nil && !tutorialSession.Raid && tutorialSession.Completed && tutorialSession.Dungeon.ID != 0 {
+							outcome, seasonErr := seasonDungeonClear567(context.Background(), store, oathSeason, *selected, tutorialSession.Dungeon.ID, tutorialSession.Dungeon.Difficulty, tutorialSession.Run, time.Now())
+							if seasonErr != nil {
+								event(map[string]any{"kind": "season_dungeon_clear_error", "role": selected.ID, "dungeon": tutorialSession.Dungeon.ID, "error": seasonErr.Error()})
+							} else if outcome.Applied {
+								seasonPackets, notifyErr := storedOathEntry567(store, oathSeason, selected.Level)
+								if notifyErr != nil {
+									event(map[string]any{"kind": "season_notify_error", "role": selected.ID, "error": notifyErr.Error()})
+								} else {
+									for _, pkt := range seasonPackets {
+										if send(pkt.Kind, pkt.ID, pkt.Body) != nil {
+											return
+										}
+									}
+								}
+								event(map[string]any{"kind": "season_dungeon_cleared", "role": selected.ID, "dungeon": outcome.SourceID, "difficulty": tutorialSession.Dungeon.Difficulty, "source_type": outcome.SourceType, "base": outcome.Base, "ratio": outcome.Ratio, "gain": outcome.Gain, "experience": outcome.Experience})
+							}
 						}
 						if login567 && tutorialSession.Odyssey && play.dirty {
 							ctx := context.Background()

@@ -207,6 +207,9 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 		// CN rosterEntryTailSuffix is 93 bytes. The first u32 after the
 		// three standing / mode bytes carries the role's current fame.
 		binary.LittleEndian.PutUint32(b[suffix+68:suffix+72], r.Fame)
+		if r.BlackDiamond {
+			b[suffix+23] = 1 // BlackDiamondCn115.WriteRosterFlag
+		}
 		remaining := uint16(0)
 		if r.Fatigue > r.FatigueUsed {
 			remaining = r.Fatigue - r.FatigueUsed

@@ -132,3 +132,20 @@ func RefreshActorDetail565(base []byte, actor uint16, xp uint64, rows []SpaceRow
 	}
 	return out, nil
 }
+
+// SetActorDetailExplorerLevel565 mirrors C# ExplorerEffectCn115.Footer: the
+// 19-byte stats footer at the start of the post-equipment tail carries the
+// account's adventure-club level in its u32 at +8. The footer template must be
+// the zero mode-1 layout; anything else is left untouched.
+func SetActorDetailExplorerLevel565(body []byte, level uint32) ([]byte, error) {
+	if !IsEntry565ActorDetail(body) || len(body) < actorDetail565AfterEquipmentOffset+actorDetail565TailCapacity {
+		return nil, fmt.Errorf("explorer effect: invalid 56.5 actor detail")
+	}
+	off := len(body) - actorDetail565TailCapacity
+	if body[off+3] != 0 || binary.LittleEndian.Uint32(body[off+4:]) != 0 {
+		return nil, fmt.Errorf("unsupported mode1 explorer footer")
+	}
+	out := append([]byte(nil), body...)
+	binary.LittleEndian.PutUint32(out[off+8:], level)
+	return out, nil
+}

@@ -436,6 +436,20 @@ func SharedMaterialListCN(balances characters.MaterialBalancesCN) []byte {
 	return ItemList(36, rows, false)
 }
 
+// AccountInventoryListCN encodes the space-44 account inventory snapshot
+// (CN 56.7.15 AccountCommonItemsEnabled). The two new souls flagged
+// [stack in account inventory] live here rather than in list 36; the client
+// sidebar shows their counts from this list.
+func AccountInventoryListCN(items []characters.AccountInventoryItemCN) []byte {
+	rows := make([]ItemRecord, len(items))
+	for i, it := range items {
+		binary.LittleEndian.PutUint16(rows[i][0:2], it.Slot)
+		binary.LittleEndian.PutUint32(rows[i][2:6], it.Template)
+		binary.LittleEndian.PutUint32(rows[i][6:10], it.Quantity)
+	}
+	return ItemList(44, rows, false)
+}
+
 // MainInventorySnapshot rebuilds the current character's complete main-list
 // state.  Current CN consumes list type 0 through NOTI13 as an authoritative
 // refresh: currency is the synthetic template-zero row, followed by every

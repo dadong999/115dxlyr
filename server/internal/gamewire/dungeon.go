@@ -79,5 +79,10 @@ func StartMapState(r catalog.Room, seed uint32, operation, payload byte) ([]byte
 		b = binary.LittleEndian.AppendUint32(b, team)
 		b = append(b, 0)
 	}
-	return append(b, 0, 0, 0, 255), nil
+	// CN115 56.7.15 StartMapCn115.Build ends the room with the 9-byte
+	// RoomTailHex block: special count (0), hell fog (0), reserved (0),
+	// party slot (0xff) and the five-byte room trailer. The older 41-byte
+	// shape stopped before the trailer; the live client read past the body
+	// for rooms such as the Final Trial lobby and Michaela home and crashed.
+	return append(b, 0, 0, 0, 255, 0xc8, 0x4a, 0xf8, 0x74, 0x44), nil
 }

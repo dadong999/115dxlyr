@@ -44,8 +44,12 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 			// Gift/armory equipment can bind disassembly rewards (+7b bit 7)
 			// and disable resale (+bb bit 1). These are not combat fields.
 			// Do not clear them from the stored state or the inventory row.
+			// +c5 (197) is the equipment awakening/tuning level kept in the
+			// stored 212-byte state; the actor-detail row carries the current
+			// template but has no separate field for the tuning level, so it is
+			// intentionally not projected here (tooltips read the full NOTI14 row).
 			if !creature && !row.TableTypeAtMostEleven &&
-				(i == 123 && value == 0x80 || i == 187 && value == 0x02) {
+				(i == 123 && value == 0x80 || i == 187 && value == 0x02 || i == 197) {
 				continue
 			}
 			if value != 0 {
