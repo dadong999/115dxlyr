@@ -31,6 +31,18 @@ func enchantItems(ctx context.Context, tx *sql.Tx, role int64, beadSlot uint16, 
 		target.ID <= 0 || target.Template <= 2 || target.Template == math.MaxUint32 || bead.Template == target.Template {
 		return Item{}, Item{}, fmt.Errorf("invalid enchant items")
 	}
+	// A creature is identified by its instance, even when its bag slot is
+	// zero. Never charge a bead for an egg, a pet artifact or an orphan row.
+	pet := SupportedCreature(target.Template, "[creature]")
+	if pet != CreatureAddress(targetSpace, targetSlot) {
+		return Item{}, Item{}, fmt.Errorf("invalid creature enchant target")
+	}
+	if pet {
+		var key uint32
+		if err := tx.QueryRowContext(ctx, "SELECT creature_key FROM item_creature WHERE item_id=?", target.ID).Scan(&key); err != nil || key == 0 {
+			return Item{}, Item{}, fmt.Errorf("missing creature instance for enchantment")
+		}
+	}
 	if target.State == nil {
 		// Unmodified equipment has no growth row. The option table is kept
 		// separately and is overlaid when projecting the live item record.
@@ -61,6 +73,9 @@ func (r EnchantResult) valid(space byte, slot uint16) bool {
 	// Their projected state[18] is zero, including for C272 requests.
 	if r.Tier != 0 {
 		return false
+	}
+	if CreatureAddress(space, slot) {
+		return r.Pool == 0 && r.Index == 0 && !r.Title && r.Card > 2 && r.Card != math.MaxUint32
 	}
 	if r.Pool != 0 {
 		return r.Index != 0 && r.Card == 0 && !r.Title && (space == 0 || slot == BodySlots["[title name]"])
@@ -96,6 +111,11 @@ func savedEnchant(b []byte) EnchantResult {
 }
 
 func enchantTargetSlot(space byte, slot uint16) bool {
+	if CreatureAddress(space, slot) {
+		// Pets in the bag and the currently active pet. The skin at 3/33
+		// contributes appearance only, and 7/320+ is the artifact bag.
+		return (space == CreatureSpace || slot == 26) && creatureFits("[creature]", space, slot)
+	}
 	switch space {
 	case 0:
 		return slot >= 9 && slot <= 64
@@ -112,7 +132,7 @@ func enchantTargetSlot(space byte, slot uint16) bool {
 // EnchantTitle keeps the original title-only contract and replay identity.
 func (s *Store) EnchantTitle(ctx context.Context, role int64, key string, body []byte, beadSlot uint16, titleSpace byte, titleSlot uint16,
 	roll func(bead, title uint32) (uint16, byte, error)) (uint16, byte, bool, error) {
-	if titleSpace == 3 && titleSlot != BodySlots["[title name]"] {
+	if titleSpace != 0 && (titleSpace != 3 || titleSlot != BodySlots["[title name]"]) {
 		return 0, 0, false, fmt.Errorf("invalid title enchant slot")
 	}
 	r, replayed, err := s.EnchantEquipment(ctx, role, key, body, beadSlot, titleSpace, titleSlot, func(bead, target uint32, _ byte) (EnchantResult, error) {

@@ -2,17 +2,35 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
+	"dnflocal/internal/pvf"
 	"encoding/binary"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"testing"
 )
 
 const boosterSource = "1efd0c5a1d8250656f66a874069387218766104cad515efaf1751bf3ebdc9e07"
+
+// Keep the original fixture as the default. CN installs keep shops and
+// gameplay beside the selected script cache, with its own source checksum.
+func boosterCatalogFiles(t *testing.T) (string, string) {
+	t.Helper()
+	path := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if path == "" {
+		return "../../../data/catalog", boosterSource
+	}
+	a, err := pvf.OpenScriptCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	return filepath.Dir(path), a.Snapshot().Checksum
+}
 
 // usableBoosterBox 从当前 PVF 的商店货架里挑一件"放进背包双击就能用"的开箱道具:
 //   - [buy opened booster] 的箱子开箱发生在购买时,客户端在背包里不理会它;
@@ -45,11 +63,12 @@ func usableBoosterBox(t *testing.T, shops catalog.Shops) catalog.ShopItem {
 // 失败,于是箱子既不消耗也不刷新背包;行内按 7 字节错位读,结果窗的数量是随机值。
 func TestOpenBoosterAnswersWithTheConsumedBoxAndTheGrantedReward(t *testing.T) {
 	ctx := context.Background()
-	shops, err := catalog.LoadShops("../../../data/catalog/shops.json", boosterSource)
+	dir, checksum := boosterCatalogFiles(t)
+	shops, err := catalog.LoadShops(filepath.Join(dir, "shops.json"), checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gameplay, err := catalog.LoadGameplay("../../../data/catalog/gameplay.json", boosterSource)
+	gameplay, err := catalog.LoadGameplay(filepath.Join(dir, "gameplay.json"), checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,14 +98,9 @@ func TestOpenBoosterAnswersWithTheConsumedBoxAndTheGrantedReward(t *testing.T) {
 	}
 	// 箱子放在哪个格不影响开箱,取可堆叠页的第一个空位。
 	const slot = uint16(65)
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
+	if _, err = store.CollectStackable(ctx, role.ID, "test-box", row.Template, 1, [2]uint16{slot, slot}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = raw.Exec("INSERT INTO stackable_items VALUES(?,?,?,1)", role.ID, slot, row.Template); err != nil {
-		t.Fatal(err)
-	}
-	raw.Close()
 
 	box, granted, err := openBooster(store, role.ID, slot, row.Template, row, resolve)
 	if err != nil {
@@ -150,7 +164,8 @@ func TestOpenBoosterAnswersWithTheConsumedBoxAndTheGrantedReward(t *testing.T) {
 // 这条测试把"还不能落页的种类"锁成一份显式清单:种类从当前 PVF 现算,清单以外的
 // 种类一旦出现就失败;清单里的每一条都必须写明为什么还没接(见 bag_move.go 注释)。
 func TestEveryBoosterRewardKindResolvesToAPage(t *testing.T) {
-	shops, err := catalog.LoadShops("../../../data/catalog/shops.json", boosterSource)
+	dir, checksum := boosterCatalogFiles(t)
+	shops, err := catalog.LoadShops(filepath.Join(dir, "shops.json"), checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,11 +233,12 @@ func TestEveryBoosterRewardKindResolvesToAPage(t *testing.T) {
 // 应答行,客户端结果窗于是显示"×2",而这次其实只开出 1 个。
 func TestOpenBoosterRowCountIsTheGrantNotTheMergedStack(t *testing.T) {
 	ctx := context.Background()
-	shops, err := catalog.LoadShops("../../../data/catalog/shops.json", boosterSource)
+	dir, checksum := boosterCatalogFiles(t)
+	shops, err := catalog.LoadShops(filepath.Join(dir, "shops.json"), checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gameplay, err := catalog.LoadGameplay("../../../data/catalog/gameplay.json", boosterSource)
+	gameplay, err := catalog.LoadGameplay(filepath.Join(dir, "gameplay.json"), checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +266,8 @@ func TestOpenBoosterRowCountIsTheGrantNotTheMergedStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// 格子:箱子在 65,每条奖励模板先各放一个在材料页(121 起),制造"会合并"的局面。
-	if _, err = raw.Exec("INSERT INTO stackable_items VALUES(?,65,?,1)", role.ID, row.Template); err != nil {
+	if _, err = store.CollectStackable(ctx, role.ID, "test-box", row.Template, 1, [2]uint16{65, 65}); err != nil {
 		t.Fatal(err)
 	}
 	before := map[uint32]uint32{}
@@ -264,12 +276,11 @@ func TestOpenBoosterRowCountIsTheGrantNotTheMergedStack(t *testing.T) {
 			continue
 		}
 		at := uint16(121 + index)
-		if _, err = raw.Exec("INSERT INTO stackable_items VALUES(?,?,?,1)", role.ID, at, entry.Template); err != nil {
+		if _, err = store.CollectStackable(ctx, role.ID, fmt.Sprintf("reward-%d", at), entry.Template, 1, [2]uint16{at, at}); err != nil {
 			t.Fatal(err)
 		}
 		before[entry.Template] = 1
 	}
-	raw.Close()
 
 	box, granted, err := openBooster(store, role.ID, 65, row.Template, row, resolve)
 	if err != nil {

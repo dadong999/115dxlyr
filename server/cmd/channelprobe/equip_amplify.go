@@ -200,6 +200,10 @@ func processInvest205(ctx context.Context, store *characters.Store, amp *catalog
 	if binary.LittleEndian.Uint32(targetBefore[2:6]) != req.TargetItem {
 		return rejectInvest(out, amplifyReasonDefault, "Invalid enhancement item state")
 	}
+	// Moving a previously adjusted item can leave a stale slot in its
+	// growth row. Mirror the live identity used by CommitEnhanceOnce.
+	binary.LittleEndian.PutUint16(targetBefore[:], target.Slot)
+	binary.LittleEndian.PutUint16(targetBefore[11:], target.Durability)
 	// Training restrictions depend on the separate boost-up-training table and
 	// state[148] groups 207/208. No fixture in this stage has one; refusals
 	// therefore default to reason 7 until that table is loaded in a later stage

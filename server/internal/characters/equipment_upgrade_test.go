@@ -176,11 +176,11 @@ func TestCommitEquipmentUpgradeOnceChecksExistingGrowthNormalization(t *testing.
 		t.Fatal(err)
 	}
 	raw := make([]byte, 212)
-	// Stale identity fields and a nonzero reserved [6:10] are normalized by the commit.
+	// Stale identity fields are normalized, the quality seed must survive.
 	binary.LittleEndian.PutUint16(raw[0:2], 99)
 	binary.LittleEndian.PutUint32(raw[2:6], 1)
 	binary.LittleEndian.PutUint16(raw[11:13], 1)
-	binary.LittleEndian.PutUint32(raw[6:10], 0xdeadbeef)
+	binary.LittleEndian.PutUint32(raw[6:10], 999_999_998)
 	binary.LittleEndian.PutUint64(raw[167:175], 2900000)
 	if _, err := s.db.Exec(`INSERT INTO item_growth(item_id,character_id,state,updated_at) VALUES(?,2,?,'old')`, targetID, raw); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,6 @@ func TestCommitEquipmentUpgradeOnceChecksExistingGrowthNormalization(t *testing.
 	binary.LittleEndian.PutUint16(before[0:2], 15)
 	binary.LittleEndian.PutUint32(before[2:6], 100090732)
 	binary.LittleEndian.PutUint16(before[11:13], 60)
-	binary.LittleEndian.PutUint32(before[6:10], 0)
 	after := append([]byte(nil), before...)
 	binary.LittleEndian.PutUint32(after[2:6], 100081088)
 	commit := EquipmentUpgradeCommit{
@@ -209,7 +208,7 @@ func TestCommitEquipmentUpgradeOnceChecksExistingGrowthNormalization(t *testing.
 	for _, it := range items {
 		if it.ID == targetID {
 			found = true
-			if it.Template != 100081088 || len(it.State) != 212 || binary.LittleEndian.Uint32(it.State[2:6]) != 100081088 || binary.LittleEndian.Uint32(it.State[6:10]) != 0 || binary.LittleEndian.Uint64(it.State[167:175]) != 2900000 {
+			if it.Template != 100081088 || len(it.State) != 212 || binary.LittleEndian.Uint32(it.State[2:6]) != 100081088 || binary.LittleEndian.Uint32(it.State[6:10]) != 999_999_998 || binary.LittleEndian.Uint64(it.State[167:175]) != 2900000 {
 				t.Fatalf("growth after commit template=%d state=%x", it.Template, it.State)
 			}
 		}

@@ -428,7 +428,6 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 	binary.LittleEndian.PutUint16(targetBefore[0:2], target.Slot)
 	binary.LittleEndian.PutUint32(targetBefore[2:6], target.Template)
 	binary.LittleEndian.PutUint16(targetBefore[11:13], target.Durability)
-	binary.LittleEndian.PutUint32(targetBefore[6:10], 0)
 	var targetRec gamewire.ItemRecord
 	copy(targetRec[:], targetBefore)
 	growth, err := targetRec.Growth()

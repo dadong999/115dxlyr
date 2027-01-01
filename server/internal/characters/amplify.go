@@ -131,7 +131,6 @@ func (s *Store) CommitEnhanceOnce(ctx context.Context, c EnhanceCommit) (Enhance
 			binary.LittleEndian.PutUint16(normalized[0:2], c.TargetSlot)
 			binary.LittleEndian.PutUint32(normalized[2:6], c.TargetTemplate)
 			binary.LittleEndian.PutUint16(normalized[11:13], targetDurability)
-			binary.LittleEndian.PutUint32(normalized[6:10], 0)
 			existingState = normalized
 		}
 		if len(existingState) != 212 || !bytes.Equal(existingState, c.TargetBefore) {
@@ -196,7 +195,8 @@ func targetStateHasGrowth(state []byte) bool {
 	if len(state) != 212 {
 		return true
 	}
-	return state[10]&0x1f != 0 ||
+	return binary.LittleEndian.Uint32(state[6:10]) != 0 ||
+		state[10]&0x1f != 0 ||
 		binary.LittleEndian.Uint32(state[14:18]) != 0 ||
 		state[18] != 0 ||
 		state[19] != 0 ||

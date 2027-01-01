@@ -26,7 +26,8 @@ func (s titleEnchantSession) apply(store *characters.Store, rules *catalog.Title
 	if err != nil {
 		return req, gamewire.TitleEnchantFailure(), false, err
 	}
-	if !ready || (rules == nil && ordinary == nil) || req.TargetSpace != 0 && req.TargetSpace != 3 {
+	pet := characters.CreatureAddress(req.TargetSpace, req.TargetSlot)
+	if !ready || (rules == nil && ordinary == nil) || pet && ordinary == nil {
 		return req, gamewire.TitleEnchantFailure(), false, fmt.Errorf("enchantment requires supported equipment in town")
 	}
 	prof, err := starter.Profession(role.Profession)
@@ -49,7 +50,7 @@ func (s titleEnchantSession) apply(store *characters.Store, rules *catalog.Title
 	result, replay, err := store.EnchantEquipment(context.Background(), role.ID, key, plain, req.SourceSlot, req.TargetSpace, req.TargetSlot,
 		func(bead, target uint32, tier byte) (characters.EnchantResult, error) {
 			if ordinary != nil && ordinary.IsBead(bead) {
-				if req.TargetSpace == 3 && itemByTemplate != nil {
+				if req.TargetSpace == 3 && !pet && itemByTemplate != nil {
 					eq, ok := itemByTemplate(target)
 					if !ok || characters.BodySlots[eq.Kind] != req.TargetSlot {
 						return characters.EnchantResult{}, fmt.Errorf("enchantment target does not match worn slot")
@@ -58,7 +59,7 @@ func (s titleEnchantSession) apply(store *characters.Store, rules *catalog.Title
 				card, err := ordinary.Roll(bead, target, tier, role.Profession, role.Growth, role.Level, prof.Job)
 				return characters.EnchantResult{Card: card, Tier: tier, Title: ordinary.IsTitle(target)}, err
 			}
-			if rules == nil {
+			if pet || rules == nil {
 				return characters.EnchantResult{}, fmt.Errorf("unknown enchant bead")
 			}
 			pool, index, err := rules.Roll(bead, target, prof.Job, role.Level)

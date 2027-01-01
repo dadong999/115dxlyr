@@ -6,13 +6,15 @@ import (
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"time"
 )
 
-// Candidate normal gameplay transaction. The caller may enable this helper
-// only after current-client C81 format is confirmed. Vault- and resealing-
-// shaped requests are refused; no stock or equipment is modified on failure.
+var errAlreadySuperior567 = errors.New("装备已是最上级 100%，未消耗调整箱。")
+
+// C81 uses a single transaction for ordinary and fixed quality boxes.
+// Vault and resealing requests are separate operations.
 func processEquipmentQuality567(ctx context.Context, store *characters.Store, role characters.Role, gear *catalog.PVFEquipmentLookup, items *catalog.UpgradeTicketCatalog, body []byte, seq uint16, town bool) ([]entryPacket, error) {
 	q, e := gamewire.DecodeEquipmentQuality81(body)
 	if e != nil {
@@ -34,7 +36,8 @@ func processEquipmentQuality567(ctx context.Context, store *characters.Store, ro
 		return nil, e
 	}
 	target, ok := findSlotItem(list, q.TargetSpace, q.TargetSlot)
-	if !ok || target.ID <= 0 || target.Template != q.TargetTemplate {
+	if !ok || target.ID <= 0 || target.Template != q.TargetTemplate || target.Quantity != 0 || target.Creature != nil ||
+		q.TargetSpace == 0 && (q.TargetSlot < 9 || q.TargetSlot > 64) {
 		return nil, fmt.Errorf("quality target changed")
 	}
 	if !found {
@@ -61,12 +64,18 @@ func processEquipmentQuality567(ctx context.Context, store *characters.Store, ro
 		if e = rule.RequireTarget(def, job, role.Level); e != nil {
 			return nil, e
 		}
+		if q.TargetSpace == 3 && characters.BodySlots[def.Kind] != q.TargetSlot {
+			return nil, fmt.Errorf("quality target does not match equipped slot")
+		}
 		if len(target.State) == 212 && (target.State[13] != 0 || target.State[96] != 0 || target.State[109] != 0 || target.State[19] > 4) {
 			return nil, fmt.Errorf("quality target locked or sealed")
 		}
 		var old uint32
 		if len(target.State) == 212 {
 			old = binary.LittleEndian.Uint32(target.State[6:])
+		}
+		if rule.Min == 100 && old == catalog.MaxSuperiorQualitySeed567 {
+			return nil, errAlreadySuperior567
 		}
 		seed, e := catalog.RollQualitySeed567(rule.Min, rule.Max, old, nil)
 		if e != nil {

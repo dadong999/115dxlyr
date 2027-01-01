@@ -9751,6 +9751,9 @@ func main() {
 								return
 							}
 							message := strings.ReplaceAll(strings.ReplaceAll(itemUseRefusal(err, itemNames), "开启", "购买"), "礼盒", "材料或金币")
+							if err == characters.ErrAbyssScaleLimit {
+								message = "深渊之鳞套装自选礼盒每个角色累计限购12个，本次未扣金币。"
+							}
 							if body, e := gamewire.SystemNotice(uint16(selected.ID), message); e == nil {
 								if send(0, 12, body) != nil {
 									return
@@ -9775,6 +9778,9 @@ func main() {
 							event(map[string]any{"kind": "shop_material_purchase_committed", "role": selected.ID, "template": request.Template, "quantity": request.Quantity, "materials": shopItem.PurchaseMaterials})
 						}
 						event(map[string]any{"kind": "buy_settled", "role": selected.ID, "shop": request.Shop, "npc": request.NPC, "slot": request.Slot, "template": request.Template, "quantity": request.Quantity, "spent": purchased.Spent, "gold": gold, "source_price": shopItem.Price, "durability": shopItem.Durability, "stackable": shopItem.Stackable, "script": shopItem.Script})
+						if request.Template == characters.AbyssScaleBox && !sendAbyssScaleCounts(store, selected.ID, false, send, event) {
+							return
+						}
 						continue
 					}
 					if login567 && selected != nil && frame.Kind == 1 && frame.ID == 593 && expertEnchant567Enabled {
@@ -11748,6 +11754,11 @@ func main() {
 							if send(1, 81, gamewire.EquipmentQualityFailure81(19)) != nil {
 								return
 							}
+							if qualityErr == errAlreadySuperior567 {
+								if notice, e := gamewire.SystemNotice(uint16(selected.ID), qualityErr.Error()); e == nil && send(0, 12, notice) != nil {
+									return
+								}
+							}
 						} else {
 							for _, p := range packets {
 								if send(p.Kind, p.ID, p.Body) != nil {
@@ -11756,6 +11767,12 @@ func main() {
 								event(map[string]any{"kind": p.Name, "role": selected.ID, "command": p.ID, "plain_bytes": len(p.Body)})
 							}
 							event(map[string]any{"kind": "equipment_quality_saved", "role": selected.ID, "request_hex": hex.EncodeToString(plain)})
+							if plain[6] == 3 { // C81 validated a worn equipment target.
+								latest, e := store.Items(context.Background(), selected.ID)
+								if e != nil || !refreshActorDetail("equipment_quality", latest, selected.ID, true) {
+									return
+								}
+							}
 						}
 						continue
 					}
@@ -12766,10 +12783,16 @@ func main() {
 						// 都白等一次。应答形状见 gamewire.ShopPurchaseCounts:六段
 						// "段计数 + 条目"是**无条件**读的,最小正文 = 1 分发标志 + 24 字节。
 						//
-						// 争霸赛返回账号累计兑换数，其余尚无购买记录的商店保留空列表。
+						// 按商店区分角色累计购买和账号累计兑换，未记录的商店保留空列表。
 						query, qerr := characters.DecodeShopPurchaseCountQuery(plain)
 						if qerr != nil {
 							event(map[string]any{"kind": "shop_purchase_count_rejected", "error": qerr.Error(), "request_hex": fmt.Sprintf("%x", plain)})
+							continue
+						}
+						if isAbyssScaleShopQuery(query.ItemID) {
+							if !sendAbyssScaleCounts(store, selected.ID, true, send, event) {
+								return
+							}
 							continue
 						}
 						if eventExchangeRules != nil && eventExchangeRules.OnQuery(query.ItemID) {

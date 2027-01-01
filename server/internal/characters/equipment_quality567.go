@@ -125,6 +125,9 @@ func (s *Store) CommitEquipmentQuality567(ctx context.Context, c EquipmentQualit
 	if n, _ := res.RowsAffected(); n != 1 {
 		return out, fmt.Errorf("quality material stack changed")
 	}
+	// The item may have moved since the last growth update. Its current
+	// address was verified above in the same transaction.
+	le.PutUint16(core, b.Slot)
 	le.PutUint32(core[6:10], c.Seed)
 	now := c.Now.UTC().Format(time.RFC3339Nano)
 	if _, e = tx.ExecContext(ctx, "INSERT INTO item_growth(item_id,character_id,state,updated_at) VALUES(?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at", b.ID, c.Role, core, now); e != nil {

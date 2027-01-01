@@ -234,11 +234,10 @@ func (e *equipUpgradeEngine) process(ctx context.Context, role characters.Role, 
 		stateBefore = defaultEquipUpgradeState(req.Slot, target.Template, target.Durability, 0)
 	}
 	// Canonicalize fields already normalized by characters.CommitEquipmentUpgradeOnce
-	// (live slot/template/durability and the unused [6:10] bytes).
+	// (live slot/template/durability). Data [6:10] is the quality seed.
 	binary.LittleEndian.PutUint16(stateBefore[0:2], req.Slot)
 	binary.LittleEndian.PutUint32(stateBefore[2:6], target.Template)
 	binary.LittleEndian.PutUint16(stateBefore[11:13], target.Durability)
-	binary.LittleEndian.PutUint32(stateBefore[6:10], 0)
 	if req.Space == 0 && req.Slot < 9 {
 		return fail("rejected", equipUpgradeErrorGeneric, fmt.Errorf("op2135 bag slot %d below 9", req.Slot))
 	}

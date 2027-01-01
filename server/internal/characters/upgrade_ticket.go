@@ -183,7 +183,6 @@ func (s *Store) CommitUpgradeTicketOnce(ctx context.Context, c UpgradeTicketComm
 			binary.LittleEndian.PutUint16(normalized[0:2], c.TargetSlot)
 			binary.LittleEndian.PutUint32(normalized[2:6], c.TargetTemplate)
 			binary.LittleEndian.PutUint16(normalized[11:13], targetDurability)
-			binary.LittleEndian.PutUint32(normalized[6:10], 0)
 			existingState = normalized
 		}
 		if len(existingState) != 212 || !bytes.Equal(existingState, c.TargetBefore) {

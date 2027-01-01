@@ -136,7 +136,6 @@ func (s *Store) CommitEquipmentUpgradeOnce(ctx context.Context, c EquipmentUpgra
 		binary.LittleEndian.PutUint16(normalized[0:2], c.TargetSlot)
 		binary.LittleEndian.PutUint32(normalized[2:6], c.TargetTemplate)
 		binary.LittleEndian.PutUint16(normalized[11:13], targetDurability)
-		binary.LittleEndian.PutUint32(normalized[6:10], 0)
 		if !bytes.Equal(normalized, c.TargetBefore) {
 			return out, fmt.Errorf("equipment upgrade state changed before commit")
 		}

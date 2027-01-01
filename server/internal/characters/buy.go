@@ -162,6 +162,11 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 			}
 		}
 	}
+	if r.Template == AbyssScaleBox {
+		if e = reserveAbyssScale(ctx, tx, role, r.Quantity); e != nil {
+			return out, 0, e
+		}
+	}
 	if quota != nil {
 		if e = quota.reserveUnits(ctx, tx, role, r.Quantity); e != nil {
 			return out, 0, e

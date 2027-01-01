@@ -76,6 +76,20 @@ func ParseKaleido567(id uint32, s Script) (KaleidoRule567, error) {
 	}
 	return r, nil
 }
+
+// The four direct-use master epic boxes predate level 115. Only their
+// old level and rarity filters need extending, never an outer booster.
+func (r KaleidoRule567) supportsMaster115(def Item, rarity int64) bool {
+	if r.Min != 100 || r.Max != 100 || def.MinimumLevel != 115 || (rarity != 4 && rarity != 8) {
+		return false
+	}
+	switch r.ID {
+	case 10150863, 490025325, 490031481, 490036772:
+		return true
+	}
+	return false
+}
+
 func (r KaleidoRule567) RequireTarget(def Item, job string, level byte) error {
 	if def.Stackable || len(def.Source.Cells) == 0 || !ordinaryUpgradeType567(def.Kind) {
 		return fmt.Errorf("quality target must be ordinary equipment")
@@ -117,18 +131,25 @@ func (r KaleidoRule567) RequireTarget(def Item, job string, level byte) error {
 			return fmt.Errorf("quality material does not support target type")
 		}
 	}
+	rarity, present, valid := ordinarySingleInt(def.Source.Cells, "[rarity]")
+	if !present || !valid || rarity < 0 || rarity > 8 {
+		return fmt.Errorf("unverified target rarity")
+	}
+	master115 := r.supportsMaster115(def, rarity)
 	for _, tag := range []string{"[check usable itemlevel]", "[mod attr available level]"} {
 		v := section(r.Source.Cells, tag)
 		if len(v) == 0 {
 			continue
 		}
-		if len(v) != 2 || v[0].Type != 0 || v[1].Type != 0 || v[0].Value < 0 || v[1].Value < v[0].Value || def.MinimumLevel < v[0].Value || def.MinimumLevel > v[1].Value {
+		if len(v) != 2 || v[0].Type != 0 || v[1].Type != 0 || v[0].Value < 0 || v[1].Value < v[0].Value {
+			return fmt.Errorf("invalid quality material level bounds")
+		}
+		if master115 && tag == "[mod attr available level]" {
+			continue
+		}
+		if def.MinimumLevel < v[0].Value || def.MinimumLevel > v[1].Value {
 			return fmt.Errorf("quality material target level restriction")
 		}
-	}
-	rarity, p, ok := ordinarySingleInt(def.Source.Cells, "[rarity]")
-	if !p || !ok || rarity < 0 || rarity > 8 {
-		return fmt.Errorf("unverified target rarity")
 	}
 	if r.Mythology && rarity != 7 {
 		return fmt.Errorf("mythology quality material requires mythology equipment")
@@ -138,7 +159,7 @@ func (r KaleidoRule567) RequireTarget(def Item, job string, level byte) error {
 			if t.Type != 0 {
 				return fmt.Errorf("unsupported quality rarity rule")
 			}
-			if int64(t.Value) == rarity {
+			if int64(t.Value) == rarity && !(master115 && tag == "[unused rarity]") {
 				return fmt.Errorf("quality material forbids target rarity")
 			}
 		}

@@ -312,6 +312,10 @@ func (src selectionSource) load(ctx context.Context, template uint32, level byte
 	if err := src.check(ctx, box); err != nil {
 		return singleSelection{}, err
 	}
+	switch template {
+	case characters.AbyssScaleBox, 10327013, 10327014, 10327015, 10327018, fateOrbSelection, fateOrbSelectionSummer:
+		return parseExchangeSelection(box)
+	}
 	if heldSelectionKind(template) {
 		return parseHeldSelection(box)
 	}

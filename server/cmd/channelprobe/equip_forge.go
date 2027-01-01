@@ -232,7 +232,6 @@ func processForge430(ctx context.Context, store *characters.Store, forge *catalo
 	binary.LittleEndian.PutUint16(targetBefore[0:2], target.Slot)
 	binary.LittleEndian.PutUint32(targetBefore[2:6], target.Template)
 	binary.LittleEndian.PutUint16(targetBefore[11:13], target.Durability)
-	binary.LittleEndian.PutUint32(targetBefore[6:10], 0)
 	before := targetBefore[87]
 	out.PreviousLevel = before
 	out.NewLevel = before
